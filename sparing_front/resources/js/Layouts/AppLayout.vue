@@ -28,7 +28,9 @@
         </UtilityStrip>
       </div>
 
-      <main class="flex-1 p-4 md:p-6 md:overflow-y-auto min-h-0">
+      <!-- relative: absolutely positioned descendants (sr-only text) belong to this
+           scroll area; without it they stretched the document (a second scrollbar). -->
+      <main class="relative flex-1 p-4 md:p-6 md:overflow-y-auto min-h-0">
         <slot />
       </main>
 
