@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional, Any
 from datetime import datetime
+from app.schemas.common import Page
 
 class IngestStateIn(BaseModel):
     site_uid: str
@@ -55,4 +56,9 @@ class DataOut(BaseModel):
     voltage: float | None = None
     current: float | None = None
     quality_flag: str | None = None
+    quality_fields: str | None = None  # ",tss,": what the flag applies to; null on a flagged row = every field
     op_status: int | None = None
+
+class DataPage(Page):
+    # counts per kind of row, and {rows, zeros} of every field that carries readings
+    summary: dict[str, dict] | None = None
