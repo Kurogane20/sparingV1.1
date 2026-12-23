@@ -1249,7 +1249,20 @@ test('a site without rules shows no month compliance figure', async () => {
   });
   assert.match(html, /Baku mutu belum diatur/);
   assert.doesNotMatch(html, /hari patuh/);
-  assert.doesNotMatch(html, /100%/);
+  // Visible text only: the encoded chart options contain "100%5D".
+  assert.doesNotMatch(html, />\s*100%/);
+});
+
+test('pH, TSS and Debit cards draw the points of the chosen period, gaps included', async () => {
+  let items = [];
+  await renderDashboard({
+    snapshot: sampleDebitSnapshot(),
+    inspect: (state) => { items = state.parameterItems.value; },
+  });
+  const spark = (field) => items.find((item) => item.field === field)?.spark;
+  assert.deepEqual(spark('ph'), [7.1, null, 7.2]);
+  assert.deepEqual(spark('tss'), [15.5, null, 19.5]);
+  assert.deepEqual(spark('debit'), [2.5, 0, 120]);
 });
 
 test('the strip neither judges a calibration row nor calls unknown limits "tanpa baku mutu"', async () => {

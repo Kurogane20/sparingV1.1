@@ -65,8 +65,8 @@ function retry() { emit('retry'); }
     </div>
 
     <template v-else>
-      <div v-if="state === 'partial' && showPartialNotice" class="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" aria-live="polite">
-        <p class="font-semibold"><span aria-hidden="true">◆</span> Data tidak lengkap</p>
+      <div v-if="state === 'partial' && showPartialNotice" class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[13px] text-amber-900" aria-live="polite">
+        <p class="font-semibold"><i class="fas fa-triangle-exclamation mr-1 text-xs" aria-hidden="true"></i> Data tidak lengkap</p>
         <ul v-if="partialReasonText.length" class="mt-1 list-disc pl-5 text-amber-800">
           <li v-for="reason in partialReasonText" :key="reason">{{ reason }}</li>
         </ul>

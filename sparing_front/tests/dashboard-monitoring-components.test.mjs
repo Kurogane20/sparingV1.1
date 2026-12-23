@@ -515,7 +515,7 @@ test('responsive containment mutation: compiled monitoring SSR keeps chart items
   assert.match(html, /class="block sm:hidden"/);
   // The event list sits bare inside the sheet and stacks under the chart below lg.
   assert.match(html, /<section class="min-w-0 max-w-full overflow-hidden[^"]*"[^>]*aria-label="Event pemantauan"[\s\S]*?<button type="button" class="w-full/);
-  assert.match(html, /class="grid grid-cols-1 lg:grid-cols-\[minmax\(0,2\.2fr\)_minmax\(16rem,1fr\)\]"/);
+  assert.match(html, /class="grid grid-cols-1 gap-4 lg:grid-cols-\[minmax\(0,2\.2fr\)_minmax\(16rem,1fr\)\]"/);
   assert.match(css, /\.min-w-0\s*\{\s*min-width:\s*0px/);
   assert.match(css, /\.max-w-full\s*\{\s*max-width:\s*100%/);
   assert.match(css, /@media \(min-width: 640px\)[\s\S]*?\.sm\\:hidden\s*\{\s*display:\s*none/);

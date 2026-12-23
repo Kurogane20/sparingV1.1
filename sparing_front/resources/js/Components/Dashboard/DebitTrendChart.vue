@@ -322,7 +322,7 @@ function tooltipHtml(context = {}) {
 const options = computed(() => ({
   chart: { id: chartId, toolbar: { show: false }, animations: { enabled: !props.reducedMotion, speed: props.reducedMotion ? 0 : 180 } },
   colors: [props.compact ? '#0E7C86' : '#0f766e'],
-  ...(props.compact ? { fill: { type: 'solid', opacity: 0.12 } } : {}),
+  ...(props.compact ? { fill: { type: 'gradient', gradient: { shadeIntensity: 0, opacityFrom: 0.5, opacityTo: 0.05, stops: [0, 100] } } } : {}),
   stroke: { curve: 'straight', width: 2 },
   dataLabels: { enabled: false },
   markers: { size: 0 },
@@ -366,7 +366,7 @@ function retry() { emit('retry'); }
       <p v-if="scaleMode === 'normal' && clippedOutlierCount" class="mb-3 text-xs text-amber-800">{{ clippedOutlierCount }} nilai di luar skala normal ditandai pada batas grafik.</p>
       <p class="sr-only">{{ accessibilitySummary }}</p>
       <div :key="compact" class="min-w-0 max-w-full" role="img" aria-label="Grafik tren debit air limbah">
-        <ApexChart :key="chartKey" :type="compact ? 'area' : 'line'" :height="compact ? 240 : 300" :options="options" :series="series" />
+        <ApexChart :key="chartKey" :type="compact ? 'area' : 'line'" :height="compact ? 300 : 300" :options="options" :series="series" />
       </div>
       <div v-if="eventLegend.length" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600" aria-label="Keterangan penanda peristiwa">
         <span v-for="item in eventLegend" :key="item.key" class="inline-flex items-center gap-1.5">

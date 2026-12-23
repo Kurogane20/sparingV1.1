@@ -48,6 +48,15 @@ export function isOutsideLimit(value, rule) {
   return (min !== null && reading < min) || (max !== null && reading > max);
 }
 
+/** Inside the limit but past the rule's own warning threshold. */
+export function isNearLimit(value, rule) {
+  const reading = finite(value);
+  if (reading === null || !rule || isOutsideLimit(value, rule)) return false;
+  const min = finite(rule.warning_min);
+  const max = finite(rule.warning_max);
+  return (min !== null && reading < min) || (max !== null && reading > max);
+}
+
 export function joinLabels(fields) {
   const labels = fields.map((field) => FIELD_LABELS[field] ?? field);
   if (labels.length <= 1) return labels[0] ?? '';

@@ -333,7 +333,7 @@ function chartOptions(field) {
       animations: { enabled: !props.reducedMotion, speed: props.reducedMotion ? 0 : 180 },
     },
     colors: [lineColor(field)],
-    ...(props.compact ? { fill: { type: 'solid', opacity: 0.12 } } : {}),
+    ...(props.compact ? { fill: { type: 'gradient', gradient: { shadeIntensity: 0, opacityFrom: 0.5, opacityTo: 0.05, stops: [0, 100] } } } : {}),
     stroke: { curve: 'straight', width: 2 },
     dataLabels: { enabled: false },
     markers: { size: 0 },
@@ -409,7 +409,7 @@ function retry() {
       <p class="sr-only">{{ accessibilitySummary }}</p>
       <div class="min-w-0 max-w-full space-y-2" role="img" :aria-label="chartLabel">
         <div v-for="field in drawnFields" :key="`${field}:${compact}`" class="min-w-0 max-w-full">
-          <ApexChart :key="FIELD_META[field].chartKey" :type="compact ? 'area' : 'line'" :height="compact ? 240 : 210" :options="options[field]" :series="series[field]" />
+          <ApexChart :key="FIELD_META[field].chartKey" :type="compact ? 'area' : 'line'" :height="compact ? 300 : 210" :options="options[field]" :series="series[field]" />
         </div>
       </div>
       <div v-if="thresholdLegend.items.length" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600" aria-label="Keterangan garis batas">

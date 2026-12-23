@@ -4,9 +4,9 @@ import { FIELD_LABELS, localDateISO } from '@/Utils/dashboardStatus.js';
 import { formatDashboardTimestamp } from '@/Utils/dashboardTimeseries.js';
 import { parseUTC } from '@/Utils/helpers';
 
-// Layer 3 of the dashboard sheet, rendered only for operators and admins:
-// alarms awaiting follow-up, the logger and its delivery, sensor health. The
-// device table and electrical chart come in through the default slot.
+// The dashboard's bottom row, rendered only for operators and admins: alarms
+// awaiting follow-up, the logger and its delivery, sensor health. The device
+// table fills the `devices` slot; anything else goes below in the default slot.
 const props = defineProps({
   logger: { type: Object, default: null }, // /logger/status row for this site
   activeAlerts: { type: Array, default: () => [] },
@@ -46,40 +46,40 @@ const count = (value) => (typeof value === 'number' ? value : '—');
 </script>
 
 <template>
-  <section class="border-t border-line bg-[#F3F7F7] px-4 py-4 md:px-6" aria-label="Perangkat dan data">
-    <h3 class="text-[15px] font-bold text-ink">Perangkat &amp; data</h3>
-    <div class="mt-3 grid gap-4 lg:grid-cols-3 lg:gap-0 lg:divide-x lg:divide-[#DCE6E6]">
-      <div class="lg:pr-5">
-        <h4 class="mb-1 text-xs font-normal text-muted">Alarm</h4>
+  <section aria-label="Perangkat dan data" class="relative">
+    <h3 class="sr-only">Perangkat &amp; data</h3>
+    <!-- The table joins the row only where all its columns fit; below that it gets its own. -->
+    <div class="grid gap-4 md:grid-cols-3" :class="$slots.devices ? 'min-[1440px]:grid-cols-[minmax(0,1fr)_minmax(0,1.16fr)_minmax(0,1fr)_minmax(0,3.12fr)]' : ''">
+      <div class="min-w-0 rounded-xl border border-[#DCE6E6] bg-white px-4 py-3.5">
+        <h4 class="text-[12.5px] font-normal text-muted">Alarm</h4>
         <!-- Recording a follow-up moves an alarm from "active" to "acknowledged",
              so every active alarm is one nobody has followed up yet. -->
-        <dl class="text-[13px] text-ink">
-          <div class="flex justify-between gap-3 py-1">
-            <dt>Belum ditindaklanjuti</dt>
-            <dd class="font-semibold tabular-nums" :class="alarmCount ? 'text-breach' : 'text-ok'">{{ alarmCount }}</dd>
-          </div>
-        </dl>
-        <router-link to="/alarms" class="mt-1 inline-block text-[13px] font-semibold text-primary hover:underline">Buka halaman alarm →</router-link>
+        <p class="mt-1 flex flex-wrap items-baseline gap-x-2 text-[13px] font-semibold text-ink">
+          <!-- Read as "Belum ditindaklanjuti 2"; the figure only looks first. -->
+          <span class="order-2">Belum ditindaklanjuti</span>
+          <span class="order-1 text-[24px] font-bold leading-tight tabular-nums" :class="alarmCount ? 'text-danger' : 'text-ok'">{{ alarmCount }}</span>
+        </p>
+        <router-link to="/alarms" class="mt-2 inline-block whitespace-nowrap text-[13px] font-semibold text-primary hover:underline">Buka halaman alarm →</router-link>
       </div>
 
-      <div class="lg:px-5">
-        <h4 class="mb-1 text-xs font-normal text-muted">Logger &amp; kiriman</h4>
+      <div class="min-w-0 rounded-xl border border-[#DCE6E6] bg-white px-4 py-3.5">
+        <h4 class="mb-1 text-[12.5px] font-normal text-muted">Logger &amp; kiriman</h4>
         <dl class="text-[13px] text-ink">
           <template v-if="logger">
-            <div class="flex justify-between gap-3 py-1">
+            <div class="flex justify-between gap-3 py-[3px]">
               <dt>Logger</dt>
               <dd class="text-right font-semibold" :class="loggerState.cls">{{ loggerState.text }} · {{ heartbeat }}</dd>
             </div>
-            <div class="flex justify-between gap-3 py-1">
+            <div class="flex justify-between gap-3 py-[3px]">
               <dt>Antrean belum terkirim</dt>
               <dd class="font-semibold tabular-nums">{{ count(logger.buffer_depth) }}</dd>
             </div>
-            <div class="flex justify-between gap-3 py-1">
+            <div class="flex justify-between gap-3 py-[3px]">
               <dt>Kirim ke KLHK</dt>
               <dd class="font-semibold" :class="klhk.cls">{{ klhk.text }}</dd>
             </div>
           </template>
-          <div class="flex justify-between gap-3 py-1">
+          <div class="flex justify-between gap-3 py-[3px]">
             <dt>Bacaan masuk hari ini</dt>
             <dd class="font-semibold tabular-nums">{{ count(receivedToday) }}</dd>
           </div>
@@ -87,17 +87,21 @@ const count = (value) => (typeof value === 'number' ? value : '—');
         <p v-if="!logger" class="mt-1 text-[13px] text-muted">Logger belum mengirim status.</p>
       </div>
 
-      <div class="lg:pl-5">
-        <h4 class="mb-1 text-xs font-normal text-muted">Sensor</h4>
+      <div class="min-w-0 rounded-xl border border-[#DCE6E6] bg-white px-4 py-3.5">
+        <h4 class="mb-1 text-[12.5px] font-normal text-muted">Sensor</h4>
         <dl v-if="sensors.length" class="text-[13px] text-ink">
-          <div v-for="sensor in sensors" :key="sensor.field" class="flex justify-between gap-3 py-1">
+          <div v-for="sensor in sensors" :key="sensor.field" class="flex justify-between gap-3 py-[3px]">
             <dt>{{ sensor.label }}</dt>
-            <dd class="font-semibold" :class="sensor.ok ? 'text-ok' : 'text-breach'">{{ sensor.ok ? 'normal' : 'bermasalah' }}</dd>
+            <dd class="flex items-center gap-2 font-semibold" :class="sensor.ok ? 'text-ok' : 'text-breach'">
+              <span class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></span>{{ sensor.ok ? 'normal' : 'bermasalah' }}
+            </dd>
           </div>
         </dl>
         <p v-else class="text-[13px] text-muted">Logger belum mengirim status sensor.</p>
       </div>
+
+      <div v-if="$slots.devices" class="min-w-0 md:col-span-3 min-[1440px]:col-span-1"><slot name="devices" /></div>
     </div>
-    <div v-if="$slots.default" class="mt-5 space-y-4"><slot /></div>
+    <div v-if="$slots.default" class="mt-4 space-y-4"><slot /></div>
   </section>
 </template>

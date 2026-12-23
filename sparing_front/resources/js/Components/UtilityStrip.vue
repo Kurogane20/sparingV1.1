@@ -17,7 +17,7 @@
       Server: {{ serverOk ? 'normal' : 'gangguan' }}
     </span>
 
-    <span class="text-[#C4D1D3] hidden sm:inline">|</span>
+    <span v-if="lastSync" class="text-[#C4D1D3] hidden sm:inline">|</span>
 
     <span v-if="lastSync" class="hidden sm:inline">
       Sinkronisasi terakhir: <span class="font-mono">{{ lastSync }}</span>
