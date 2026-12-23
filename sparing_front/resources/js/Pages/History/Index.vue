@@ -101,6 +101,7 @@ import PageHeader from '@/Components/PageHeader.vue';
 import HistoryFilters from '@/Components/History/HistoryFilters.vue';
 import HistoryTable from '@/Components/History/HistoryTable.vue';
 import { useApi } from '@/Composables/useApi';
+import { useAuth } from '@/Composables/useAuth';
 import { useToast } from '@/Composables/useToast';
 import { localDateISO } from '@/Utils/dashboardStatus.js';
 import {
@@ -114,6 +115,7 @@ import logger from '@/Utils/logger';
 // averaged per hour/day. The view lives in the URL, so a link opens the same rows
 // (?site=&period=&from=&to=&view=&only=&cols=&page=).
 const { getData, getAlertRules, getSites } = useApi();
+const { filterSitesByUser } = useAuth();
 const toast = useToast();
 const route = useRoute();
 const router = useRouter();
@@ -235,7 +237,8 @@ async function loadRules(fresh = false) {
 async function loadSites() {
   try {
     const answer = await getSites({ per_page: 100 });
-    sites.value = answer?.items || (Array.isArray(answer) ? answer : []);
+    // The server lists every site to an account that has none assigned.
+    sites.value = filterSitesByUser(answer?.items || (Array.isArray(answer) ? answer : []));
     sitesLoaded.value = true;
     loadError.value = '';
   } catch (e) {

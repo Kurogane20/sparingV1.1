@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from '@vue/server-renderer';
+import { createMemoryHistory, createRouter } from 'vue-router';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import * as XLSX from 'xlsx';
@@ -18,10 +19,27 @@ process.env.VITE_DEBUG = 'false';
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 let vite;
 
+// The page runs with the real account check and router; only the server and the frame are stand-ins.
+const STAND_INS = {
+  useApi: `export const useApi = () => ({
+    getSites: async () => globalThis.__historySites, getData: async () => ({ items: [], total: 0 }), getAlertRules: async () => [],
+  });`,
+  AppLayout: `export default { render: () => null };`,
+};
+const standIns = {
+  name: 'history-stand-ins', enforce: 'pre',
+  // "@/" is already a full path here.
+  resolveId: (id) => {
+    const name = id.split('/').at(-1).replace(/\.(vue|js)$/, '');
+    return name in STAND_INS ? `\0history:${name}` : null;
+  },
+  load: (id) => (id.startsWith('\0history:') ? STAND_INS[id.slice(9)] : null),
+};
+
 test.before(async () => {
   const [{ default: vue }, { createServer }] = await Promise.all([import('@vitejs/plugin-vue'), import('vite')]);
   vite = await createServer({
-    appType: 'custom', configFile: false, logLevel: 'silent', plugins: [vue()],
+    appType: 'custom', configFile: false, logLevel: 'silent', plugins: [standIns, vue()],
     resolve: { alias: { '@': resolve(projectRoot, 'resources/js') } },
     root: projectRoot, server: { middlewareMode: true },
   });
@@ -239,4 +257,26 @@ test('the Excel file has real dates on the site clock and says what it holds', (
   assert.equal(facts.Diunduh, '24/12/2026 07:30');
   assert.equal(exportFileName(options), 'sparing-A-LOG-2026-12-18_2026-12-24.xlsx');
   assert.equal(exportFileName({ ...options, interval: 'daily', only: 'breach' }), 'sparing-A-LOG-2026-12-18_2026-12-24-per-hari-di-luar-baku-mutu.xlsx');
+});
+
+test('the page offers only the sites of the account, also when the server lists more', async () => {
+  const kept = {}; // the signed-in account, as the app keeps it
+  globalThis.localStorage = { getItem: (key) => kept[key] ?? null, setItem: (key, value) => { kept[key] = value; }, removeItem: (key) => { delete kept[key]; } };
+  const { default: page } = await vite.ssrLoadModule('/resources/js/Pages/History/Index.vue');
+  globalThis.__historySites = ['A-LOG', 'B-LOG', 'C-LOG'].map((uid) => ({ uid, name: uid, timezone: WITA }));
+  const open = async (user, query = {}) => {
+    localStorage.setItem('user', JSON.stringify(user));
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/history', component: page }] });
+    await router.push({ path: '/history', query });
+    let state;
+    const app = createSSRApp({ setup: (props, context) => { state = page.setup(props, context); return () => null; } });
+    await renderToString(app.use(router));
+    await state.loadSites();
+    return { sites: state.sites.value.map((site) => site.uid), asks: state.params.value?.site_uid ?? null, loaded: state.sitesLoaded.value };
+  };
+  assert.deepEqual(await open({ role: 'admin', sites: [] }), { sites: ['A-LOG', 'B-LOG', 'C-LOG'], asks: 'A-LOG', loaded: true });
+  assert.deepEqual(await open({ role: 'viewer', sites: ['B-LOG'] }, { site: 'C-LOG' }), { sites: ['B-LOG'], asks: 'B-LOG', loaded: true });
+  for (const role of ['viewer', 'operator']) {
+    assert.deepEqual(await open({ role, sites: [] }, { site: 'C-LOG' }), { sites: [], asks: null, loaded: true });
+  }
 });
