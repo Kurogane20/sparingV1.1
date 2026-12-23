@@ -72,6 +72,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { useAuth } from '@/Composables/useAuth';
 import { useApi } from '@/Composables/useApi';
+import { onAlarmsChanged } from '@/Utils/alarms.js';
 
 defineProps({
   isOpen: { type: Boolean, default: true },
@@ -85,6 +86,7 @@ const { getAlertCount, getLoggerDiagnosis } = useApi();
 const alertCount = ref(0);
 const loggerDownCount = ref(0);
 let pollInterval = null;
+let unsubscribe = null;
 
 // Each pill item names its source via pillKey; the value is looked up here.
 const pillValue = (item) => (item.pillKey === 'loggers' ? loggerDownCount.value : alertCount.value);
@@ -110,10 +112,12 @@ const fetchCounts = async () => {
 onMounted(() => {
   fetchCounts();
   pollInterval = setInterval(fetchCounts, 60000);
+  unsubscribe = onAlarmsChanged(fetchCounts);
 });
 
 onUnmounted(() => {
   clearInterval(pollInterval);
+  unsubscribe?.();
 });
 
 const allGroups = [

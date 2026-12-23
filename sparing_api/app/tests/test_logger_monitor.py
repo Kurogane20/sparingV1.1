@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone, timedelta
 
 import pytest
@@ -116,6 +117,8 @@ async def test_persistent_sensor_failure_raises_warning(db_session):
     assert len(sensor_alerts) == 1
     assert sensor_alerts[0].threshold_type == "warning"
     assert sensor_alerts[0].category == "logger"
+    # The site's own clock and zone, not UTC.
+    assert re.fullmatch(r"Sensor TSS gagal dibaca sejak (\d{1,2} \w{3} (\d{4} )?)?\d\d:\d\d WIB\.", sensor_alerts[0].detail)
 
 
 @pytest.mark.anyio

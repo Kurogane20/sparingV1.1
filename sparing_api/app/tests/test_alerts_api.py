@@ -164,3 +164,131 @@ async def test_alert_count_scoped_by_site_uid(client, db_session):
     assert total.json()["count"] == 3
     scoped = await client.get("/alerts/count", params={"status": "active", "site_uid": "AC-B"}, headers=headers)
     assert scoped.json()["count"] == 2
+
+
+# ── Alarm page (2026-12): kinds, order, counts, one alarm, closed stays closed ──
+
+async def _site_with_alerts(db, uid, alerts, timezone_name="Asia/Jakarta"):
+    site = Site(uid=uid, name=f"Site {uid}", company_name="C", is_active=True, timezone=timezone_name)
+    db.add(site)
+    await db.commit()
+    await db.refresh(site)
+    base = dict(field="tss", value=250.0, threshold_type="danger", status="active", category="compliance",
+                triggered_at=datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc))
+    rows = [Alert(site_id=site.id, **{**base, **a}) for a in alerts]
+    db.add_all(rows)
+    await db.commit()
+    for row in rows:
+        await db.refresh(row)
+    return site, rows
+
+
+@pytest.mark.anyio
+async def test_kind_puts_offline_sites_with_loggers_not_with_limits(client, db_session):
+    headers = await _auth_headers(client, db_session)
+    await _site_with_alerts(db_session, "K-1", [
+        {"field": "tss"},
+        {"field": "device_offline", "value": 0.0},           # stored with category "compliance"
+        {"field": "logger_down", "category": "logger"},
+        {"field": "ph", "category": "data_quality", "anomaly_type": "flatline"},
+    ])
+
+    async def fields(kind):
+        res = await client.get("/alerts", params={"kind": kind, "page": 1}, headers=headers)
+        assert res.status_code == 200
+        return sorted(a["field"] for a in res.json()["items"])
+
+    assert await fields("compliance") == ["tss"]
+    assert await fields("device") == ["device_offline", "logger_down"]
+    assert await fields("data_quality") == ["ph"]
+    assert (await client.get("/alerts", params={"kind": "nope"}, headers=headers)).status_code == 422
+
+
+@pytest.mark.anyio
+async def test_sort_severity_lists_danger_first_then_newest(client, db_session):
+    headers = await _auth_headers(client, db_session)
+    day = lambda d: datetime(2026, 12, d, tzinfo=timezone.utc)
+    _, rows = await _site_with_alerts(db_session, "S-1", [
+        {"threshold_type": "warning", "triggered_at": day(20)},
+        {"threshold_type": "danger", "triggered_at": day(10)},
+        {"threshold_type": "danger", "triggered_at": day(15)},
+    ])
+    ids = [r.id for r in rows]
+    by_severity = await client.get("/alerts", params={"page": 1, "sort": "severity"}, headers=headers)
+    assert [a["id"] for a in by_severity.json()["items"]] == [ids[2], ids[1], ids[0]]
+    default = await client.get("/alerts", params={"page": 1}, headers=headers)
+    assert [a["id"] for a in default.json()["items"]] == [ids[0], ids[2], ids[1]]
+
+
+@pytest.mark.anyio
+async def test_page_counts_every_status_under_the_same_filters(client, db_session):
+    headers = await _auth_headers(client, db_session)
+    await _site_with_alerts(db_session, "C-1", [
+        {}, {}, {"status": "acknowledged"}, {"status": "resolved"},
+        {"category": "logger", "field": "logger_down"},
+    ])
+    await _site_with_alerts(db_session, "C-2", [{}])
+    body = (await client.get("/alerts", params={"page": 1, "site_uid": "C-1", "kind": "compliance"}, headers=headers)).json()
+    assert body["total"] == 2                                 # the chosen status only
+    assert body["counts"] == {"active": 2, "acknowledged": 1, "resolved": 1}
+    everything = (await client.get("/alerts", params={"page": 1, "status": "all"}, headers=headers)).json()
+    assert everything["total"] == 6
+    assert everything["counts"] == {"active": 4, "acknowledged": 1, "resolved": 1}
+
+
+@pytest.mark.anyio
+async def test_unknown_site_lists_nothing_instead_of_everything(client, db_session):
+    headers = await _auth_headers(client, db_session)
+    await _site_with_alerts(db_session, "U-1", [{}])
+    assert (await client.get("/alerts", params={"site_uid": "NOPE"}, headers=headers)).json() == []
+    body = (await client.get("/alerts", params={"site_uid": "NOPE", "page": 1}, headers=headers)).json()
+    assert body["total"] == 0 and body["counts"] == {"active": 0, "acknowledged": 0, "resolved": 0}
+
+
+@pytest.mark.anyio
+async def test_one_alert_by_id_names_its_site_and_zone(client, db_session):
+    headers = await _auth_headers(client, db_session)
+    _, [alert] = await _site_with_alerts(db_session, "O-1", [{}], timezone_name="Asia/Makassar")
+    body = (await client.get(f"/alerts/{alert.id}", headers=headers)).json()
+    assert (body["id"], body["site_uid"], body["site_timezone"]) == (alert.id, "O-1", "Asia/Makassar")
+    listed = (await client.get("/alerts", headers=headers)).json()[0]
+    assert listed["site_timezone"] == "Asia/Makassar"
+    assert (await client.get("/alerts/999999", headers=headers)).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_viewer_reads_only_alerts_of_own_sites(client, db_session):
+    from app.models.models import ViewerSite
+    mine, [own] = await _site_with_alerts(db_session, "V-1", [{}])
+    _, [other] = await _site_with_alerts(db_session, "V-2", [{}])
+    viewer = User(name="Pengawas", email="v2@example.com", password_hash=hash_password("Secret123"),
+                  role="viewer", is_active=True)
+    db_session.add(viewer)
+    await db_session.commit()
+    await db_session.refresh(viewer)
+    db_session.add(ViewerSite(user_id=viewer.id, site_id=mine.id))
+    await db_session.commit()
+    res = await client.post("/auth/login", json={"email": "v2@example.com", "password": "Secret123"})
+    headers = {"Authorization": f"Bearer {res.json()['access_token']}"}
+    assert (await client.get(f"/alerts/{own.id}", headers=headers)).status_code == 200
+    assert (await client.get(f"/alerts/{other.id}", headers=headers)).status_code == 404
+    body = (await client.get("/alerts", params={"page": 1, "status": "all"}, headers=headers)).json()
+    assert [a["id"] for a in body["items"]] == [own.id]
+    assert body["counts"] == {"active": 1, "acknowledged": 0, "resolved": 0}
+
+
+@pytest.mark.anyio
+async def test_a_resolved_alert_cannot_be_reopened_or_rewritten(client, db_session):
+    # It resolved on its own while the operator's page still showed it as active.
+    headers = await _auth_headers(client, db_session)
+    ended = datetime(2026, 12, 20, 2, 0, tzinfo=timezone.utc)
+    _, [alert] = await _site_with_alerts(db_session, "R-1", [
+        {"status": "resolved", "resolved_at": ended, "followup_note": "Pulih otomatis — nilai kembali normal"}])
+    for path, body in (("followup", {"note": "cek"}), ("resolve", {"note": "cek"}), ("acknowledge", None)):
+        res = await client.patch(f"/alerts/{alert.id}/{path}", json=body, headers=headers)
+        assert res.status_code == 409, path
+        assert res.json()["detail"] == "Alarm ini sudah selesai."
+    await db_session.refresh(alert)
+    assert alert.status == "resolved"
+    assert alert.followup_note == "Pulih otomatis — nilai kembali normal"
+    assert alert.followup_by_user_id is None

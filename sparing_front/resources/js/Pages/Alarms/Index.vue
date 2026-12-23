@@ -2,378 +2,262 @@
   <AppLayout>
     <PageHeader
       :crumb="['Beranda', 'Alarm']"
-      title="Alarm & Riwayat Kejadian"
-      subtitle="Seluruh alarm tercatat; penutupan wajib disertai catatan tindak lanjut."
+      title="Alarm"
+      subtitle="Kejadian yang perlu ditangani dan riwayatnya. Klik baris untuk rincian."
     >
       <template #actions>
         <button
           type="button"
-          class="px-3 py-2 rounded-md border border-[#D7E0E1] text-sm text-ink hover:bg-[#EEF2F3] transition-colors flex items-center gap-2"
-          @click="load"
+          class="flex items-center gap-1.5 rounded-lg border border-[#DCE6E6] bg-white px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-[#A9C4C5] hover:bg-[#F7FAFA] disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           :disabled="loading"
+          @click="refresh"
         >
-          <i class="fas fa-rotate text-xs" :class="{ 'fa-spin': loading }"></i>
+          <i class="fas fa-sync-alt" :class="{ 'animate-spin': loading }" aria-hidden="true"></i>
           Muat ulang
         </button>
       </template>
     </PageHeader>
 
-    <!-- Filter bar -->
-    <div class="bg-white border border-[#D7E0E1] rounded-lg p-4 mb-4">
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-        <div>
-          <label class="block text-[11.5px] font-semibold text-ink mb-1">Tingkat</label>
-          <select v-model="filters.threshold_type" class="w-full border border-[#C4D1D3] rounded-md p-2 text-sm">
-            <option value="">Semua</option>
-            <option value="danger">Bahaya</option>
-            <option value="warning">Waspada</option>
-          </select>
-        </div>
-        <div>
-          <label class="block text-[11.5px] font-semibold text-ink mb-1">Kategori</label>
-          <select v-model="filters.category" class="w-full border border-[#C4D1D3] rounded-md p-2 text-sm">
-            <option value="">Semua</option>
-            <option value="compliance">Baku mutu</option>
-            <option value="data_quality">Kualitas data</option>
-            <option value="logger">Logger</option>
-          </select>
-        </div>
-        <div>
-          <label class="block text-[11.5px] font-semibold text-ink mb-1">Lokasi</label>
-          <select v-model="filters.site_uid" class="w-full border border-[#C4D1D3] rounded-md p-2 text-sm">
-            <option value="">Semua</option>
-            <option v-for="s in sites" :key="s.uid" :value="s.uid">{{ s.name }}</option>
-          </select>
-        </div>
-        <div>
-          <label class="block text-[11.5px] font-semibold text-ink mb-1">Status</label>
-          <select v-model="filters.status" class="w-full border border-[#C4D1D3] rounded-md p-2 text-sm">
-            <option value="active">Aktif</option>
-            <option value="acknowledged">Dalam tindak lanjut</option>
-            <option value="resolved">Selesai</option>
-            <option value="all">Semua</option>
-          </select>
-        </div>
-        <div>
-          <button
-            type="button"
-            class="w-full px-3 py-2 rounded-md text-sm text-white bg-primary hover:bg-primary-dark transition-colors"
-            @click="applyFilters"
-          >
-            Terapkan
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Table -->
-    <div class="bg-white border border-[#D7E0E1] rounded-lg overflow-hidden">
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="bg-[#EEF2F3] text-left text-[11.5px] text-[#617377] uppercase tracking-wide">
-              <th class="px-4 py-2.5 font-semibold">No</th>
-              <th class="px-4 py-2.5 font-semibold">Waktu</th>
-              <th class="px-4 py-2.5 font-semibold">Lokasi</th>
-              <th class="px-4 py-2.5 font-semibold">Kejadian</th>
-              <th class="px-4 py-2.5 font-semibold">Nilai</th>
-              <th class="px-4 py-2.5 font-semibold">Durasi</th>
-              <th class="px-4 py-2.5 font-semibold">PIC</th>
-              <th class="px-4 py-2.5 font-semibold">Status</th>
-              <th class="px-4 py-2.5 font-semibold">Aksi</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-[#EEF2F3]">
-            <tr v-if="loading">
-              <td colspan="9" class="px-4 py-8 text-center text-[#617377] text-sm">
-                <i class="fas fa-spinner fa-spin mr-2"></i>Memuat data…
-              </td>
-            </tr>
-            <tr v-else-if="!alerts.length">
-              <td colspan="9" class="px-4 py-8 text-center text-[#617377] text-sm">
-                <i class="fas fa-check-circle text-success text-xl mb-2 block"></i>
-                Tidak ada kejadian sesuai filter.
-              </td>
-            </tr>
-            <tr v-else v-for="(a, idx) in alerts" :key="a.id" class="hover:bg-[#F7FAFA] transition-colors">
-              <td class="px-4 py-2.5 text-[#617377]">{{ (page - 1) * perPage + idx + 1 }}</td>
-              <td class="px-4 py-2.5 whitespace-nowrap">
-                <div class="text-ink">{{ formatDate(a.triggered_at) }}</div>
-                <div class="text-[11.5px] text-[#617377] font-mono">{{ formatTime(a.triggered_at) }}</div>
-              </td>
-              <td class="px-4 py-2.5 text-ink">{{ a.site_name }}</td>
-              <td class="px-4 py-2.5 text-ink">
-                <i v-if="a.category === 'data_quality'" class="fas fa-wrench text-[10px] text-[#617377] mr-1"></i>
-                <i v-else-if="a.category === 'logger'" class="fas fa-hard-drive text-[10px] text-[#617377] mr-1"></i>
-                {{ eventLabel(a) }}
-              </td>
-              <td class="px-4 py-2.5 font-mono text-ink">{{ formattedValue(a) }}</td>
-              <td class="px-4 py-2.5 text-ink">{{ duration(a) }}</td>
-              <td class="px-4 py-2.5 text-ink">{{ a.followup_by_name || '—' }}</td>
-              <td class="px-4 py-2.5">
-                <span class="px-2 py-1 rounded-full text-[11.5px] font-semibold" :style="statusStyle(a)">
-                  {{ statusLabel(a) }}
-                </span>
-              </td>
-              <td class="px-4 py-2.5">
-                <div class="flex flex-wrap gap-1.5">
-                  <template v-if="isOperator && a.status === 'active'">
-                    <button class="px-2 py-1 rounded-md border border-[#C4D1D3] text-[11.5px] text-ink hover:bg-[#EEF2F3]" @click="openModal('followup', a)">
-                      Tindak lanjut
-                    </button>
-                    <button class="px-2 py-1 rounded-md text-[11.5px] text-white bg-primary hover:bg-primary-dark" @click="openModal('resolve', a)">
-                      Selesaikan
-                    </button>
-                  </template>
-                  <template v-else-if="isOperator && a.status === 'acknowledged'">
-                    <button class="px-2 py-1 rounded-md text-[11.5px] text-white bg-primary hover:bg-primary-dark" @click="openModal('resolve', a)">
-                      Selesaikan
-                    </button>
-                  </template>
-                  <template v-else-if="a.status === 'resolved'">
-                    <button class="px-2 py-1 rounded-md border border-[#C4D1D3] text-[11.5px] text-ink hover:bg-[#EEF2F3]" @click="openModal('view', a)">
-                      Catatan
-                    </button>
-                  </template>
-                  <span v-else class="text-[11.5px] text-[#617377]">—</span>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- Pagination -->
-      <div class="flex items-center justify-between px-4 py-3 border-t border-[#D7E0E1] text-[12.5px] text-[#617377] flex-wrap gap-2">
-        <span>{{ paginationLabel }}</span>
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            class="px-2.5 py-1.5 rounded-md border border-[#C4D1D3] disabled:opacity-40"
-            :disabled="page <= 1 || loading"
-            @click="changePage(page - 1)"
-          >
-            <i class="fas fa-chevron-left text-xs"></i>
-          </button>
-          <span class="text-ink font-semibold">{{ page }} / {{ totalPages }}</span>
-          <button
-            type="button"
-            class="px-2.5 py-1.5 rounded-md border border-[#C4D1D3] disabled:opacity-40"
-            :disabled="page >= totalPages || loading"
-            @click="changePage(page + 1)"
-          >
-            <i class="fas fa-chevron-right text-xs"></i>
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <p class="text-[11.5px] text-[#617377] mt-3">
-      Catatan tindak lanjut wajib diisi sebelum alarm dapat ditutup (SOP-ENV-014).
+    <p v-if="loadError" class="mb-3 rounded-lg bg-idle px-4 py-3 text-[13px] text-white" role="status">
+      Alarm belum bisa dimuat. Muat ulang untuk mencoba lagi.
     </p>
-
-    <AlertFollowupModal
-      :open="modal.open && modal.mode !== 'view'"
-      :mode="modal.mode"
-      :alert="modal.alert"
-      @close="closeModal"
-      @submit="handleSubmit"
-    />
-
-    <!-- Read-only note viewer -->
-    <div v-if="modal.open && modal.mode === 'view'" class="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4" @click.self="closeModal">
-      <div class="bg-white rounded-lg border border-[#D7E0E1] w-full max-w-md p-5">
-        <h3 class="text-[15px] font-bold text-ink mb-1">Catatan penyelesaian</h3>
-        <p v-if="modal.alert" class="text-[12.5px] text-[#617377] mb-3">
-          {{ modal.alert.site_name }} · {{ eventLabel(modal.alert) }}
-        </p>
-        <div class="bg-[#EEF2F3] rounded-md p-3 text-sm text-ink min-h-[64px] whitespace-pre-wrap">
-          {{ modal.alert?.followup_note || 'Tidak ada catatan.' }}
-        </div>
-        <p class="text-[11.5px] text-[#617377] mt-2">
-          Oleh {{ modal.alert?.followup_by_name || '—' }} · {{ modal.alert?.resolved_at ? formatDate(modal.alert.resolved_at) + ' ' + formatTime(modal.alert.resolved_at) : '—' }}
-        </p>
-        <div class="flex justify-end mt-4">
-          <button class="px-3 py-2 rounded-md border border-[#C4D1D3] text-sm" @click="closeModal">Tutup</button>
-        </div>
-      </div>
+    <div :class="selected ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-start lg:gap-4 xl:grid-cols-[minmax(0,1fr)_30rem]' : ''">
+      <section class="overflow-hidden rounded-xl border border-[#DCE6E6] bg-white" aria-label="Daftar alarm" :aria-busy="loading ? 'true' : 'false'">
+        <AlarmFilters :view="view" :counts="result.counts" :sites="sites" :compact="!!selected" @change="changeView" />
+        <div
+          v-if="loading && !result.key"
+          class="m-5 mt-0 h-40 animate-pulse rounded-lg bg-[#E3ECEC] motion-reduce:animate-none"
+          aria-label="Memuat alarm"
+        ></div>
+        <template v-else-if="result.key">
+          <AlarmList
+            v-if="result.items.length"
+            :class="outdated ? 'opacity-60' : ''"
+            :rows="result.items"
+            :selected="view.alarm"
+            :tab="result.status"
+            :compact="!!selected"
+            :now="nowTick"
+            @select="open"
+          />
+          <p v-else class="border-t border-line px-5 py-10 text-center text-[13px] text-muted">{{ emptyText }}</p>
+          <div v-if="result.items.length" class="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5 text-[12.5px] text-muted">
+            <span class="tabular-nums">{{ rangeText }}</span>
+            <div v-if="totalPages > 1" class="flex items-center gap-2">
+              <button type="button" :class="PAGE_BUTTON" :disabled="view.page <= 1 || loading" @click="setView({ page: view.page - 1 })">Sebelumnya</button>
+              <span class="tabular-nums">Halaman {{ view.page }} dari {{ totalPages }}</span>
+              <button type="button" :class="PAGE_BUTTON" :disabled="view.page >= totalPages || loading" @click="setView({ page: view.page + 1 })">Berikutnya</button>
+            </div>
+          </div>
+        </template>
+      </section>
+      <AlarmPanel
+        v-if="selected"
+        ref="panel"
+        :key="selected.id"
+        :alarm="selected"
+        :rule="rule"
+        :can-operate="isOperator"
+        :draft="drafts[selected.id] ?? selected.followup_note ?? ''"
+        :saving="saving"
+        :now="nowTick"
+        @close="close"
+        @update:draft="(text) => { drafts[selected.id] = text; }"
+        @followup="(note) => act('followup', note)"
+        @resolve="(note) => act('resolve', note)"
+      />
     </div>
   </AppLayout>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/PageHeader.vue';
-import AlertFollowupModal from '@/Components/AlertFollowupModal.vue';
+import AlarmFilters from '@/Components/Alarms/AlarmFilters.vue';
+import AlarmList from '@/Components/Alarms/AlarmList.vue';
+import AlarmPanel from '@/Components/Alarms/AlarmPanel.vue';
 import { useApi } from '@/Composables/useApi';
 import { useAuth } from '@/Composables/useAuth';
 import { useToast } from '@/Composables/useToast';
-import { formatDate, formatTime, getSensorUnit } from '@/Utils/helpers';
-import { loggerAlertTitle } from '@/Utils/loggerDiagnosis.js';
+import {
+  alarmKind, alarmRowId, listParams, notifyAlarmsChanged, parseView, viewQuery,
+} from '@/Utils/alarms.js';
+import logger from '@/Utils/logger';
 
-const { getAlerts, getSites, followupAlert, resolveAlert } = useApi();
+// The Alarm page: a list by status and, for the chosen alarm, a panel with the
+// follow-up form. The whole view lives in the URL, so a link opens the same one
+// (?status=&site=&kind=&level=&page=&alarm=<id>; the bell links with ?alarm=).
+const { getAlerts, getAlert, getAlertRules, getSites, followupAlert, resolveAlert } = useApi();
 const { isOperator } = useAuth();
 const toast = useToast();
+const route = useRoute();
+const router = useRouter();
 
-const FIELD_LABELS = {
-  ph: 'pH', tss: 'TSS', cod: 'COD', nh3n: 'NH3-N', temp: 'Temperatur',
-  debit: 'Debit Air', noise: 'Kebisingan', pm25: 'PM2.5', pm10: 'PM10',
-  device_offline: 'Perangkat Offline',
-};
-const ANOMALY_LABELS = {
-  implausible: 'Nilai tidak wajar', flatline: 'Sensor nyangkut',
-  spike: 'Lonjakan', drift: 'Drift kalibrasi',
-};
-
-function eventLabel(a) {
-  if (a.category === 'logger') return loggerAlertTitle(a);
-  const field = FIELD_LABELS[a.field] || a.field;
-  if (a.category === 'data_quality') {
-    return `${field} — ${ANOMALY_LABELS[a.anomaly_type] || 'Kualitas data'}`;
-  }
-  return `${field} melampaui baku mutu`;
-}
-
-function formattedValue(a) {
-  if (a.category === 'logger') return a.detail || '—';
-  if (a.field === 'device_offline' || a.value == null) return '—';
-  const unit = getSensorUnit(a.field);
-  return `${Number(a.value).toFixed(2)}${unit ? ' ' + unit : ''}`;
-}
-
-function duration(a) {
-  if (!a.triggered_at) return '—';
-  const start = new Date(a.triggered_at.endsWith('Z') ? a.triggered_at : a.triggered_at + 'Z');
-  const end = a.resolved_at
-    ? new Date(a.resolved_at.endsWith('Z') ? a.resolved_at : a.resolved_at + 'Z')
-    : new Date();
-  const diffMs = Math.max(0, end - start);
-  const minutes = Math.floor(diffMs / 60000);
-  if (minutes < 60) return `${minutes} mnt`;
-  const hours = Math.floor(minutes / 60);
-  const rem = minutes % 60;
-  return `${hours} j ${rem} m`;
-}
-
-const STATUS_STYLES = {
-  active_danger: { background: '#F7E4E4', color: '#B03030' },
-  active_warning: { background: '#F7EFD9', color: '#9A6B00' },
-  acknowledged: { background: '#E4F1F2', color: '#0A5A62' },
-  resolved: { background: '#E6F2EC', color: '#1F7A4D' },
-};
-
-function statusStyle(a) {
-  if (a.status === 'active') {
-    return a.threshold_type === 'danger' ? STATUS_STYLES.active_danger : STATUS_STYLES.active_warning;
-  }
-  if (a.status === 'acknowledged') return STATUS_STYLES.acknowledged;
-  if (a.status === 'resolved') return STATUS_STYLES.resolved;
-  return { background: '#EAEEEF', color: '#6E7E82' };
-}
-
-function statusLabel(a) {
-  if (a.status === 'active') return 'Aktif';
-  if (a.status === 'acknowledged') return 'Dalam tindak lanjut';
-  if (a.status === 'resolved') return 'Selesai';
-  return a.status;
-}
-
-const filters = reactive({
-  threshold_type: '',
-  category: '',
-  site_uid: '',
-  status: 'active',
-});
+const PER_PAGE = 20;
+const PAGE_BUTTON = 'min-h-[36px] rounded-lg border border-[#DCE6E6] bg-white px-3 font-semibold text-ink hover:border-[#A9C4C5] hover:bg-[#F7FAFA] disabled:opacity-40';
+const NOTHING = { key: '', status: 'active', page: 1, items: [], total: 0 };
 
 const sites = ref([]);
-const alerts = ref([]);
-const total = ref(0);
-const page = ref(1);
-const perPage = ref(20);
+const result = ref({ ...NOTHING, counts: null }); // the last answer and the view it belongs to
+const detail = ref(null);                         // the open alarm, also when it is not on this page
+const rules = ref({});                            // site_uid -> its alert rules
+const drafts = reactive({});                      // alarm id -> note being written, kept while browsing
 const loading = ref(false);
+const loadError = ref(false);
+const saving = ref(false);
+const nowTick = ref(Date.now());
+const panel = ref(null);
+let timer = null;
 
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)));
-const paginationLabel = computed(() => {
-  if (!total.value) return '0 dari 0 kejadian';
-  const start = (page.value - 1) * perPage.value + 1;
-  const end = Math.min(total.value, page.value * perPage.value);
-  return `${start}–${end} dari ${total.value} kejadian`;
+const view = computed(() => parseView(route.query));
+const listKey = computed(() => JSON.stringify(listParams(view.value, PER_PAGE)));
+const outdated = computed(() => result.value.key !== listKey.value);
+const totalPages = computed(() => Math.max(1, Math.ceil(result.value.total / PER_PAGE)));
+const rangeText = computed(() => {
+  const start = (result.value.page - 1) * PER_PAGE + 1;
+  return `${start}–${start + result.value.items.length - 1} dari ${result.value.total} alarm`;
 });
+const emptyText = computed(() => {
+  if (view.value.site || view.value.kind || view.value.level) return 'Tidak ada alarm yang cocok dengan filter ini.';
+  return {
+    active: 'Tidak ada alarm yang menunggu tindak lanjut.',
+    acknowledged: 'Tidak ada alarm yang sedang ditindaklanjuti.',
+    resolved: 'Belum ada alarm yang selesai.',
+  }[view.value.status] ?? 'Belum ada alarm.';
+});
+const selected = computed(() => {
+  const id = view.value.alarm;
+  if (!id) return null;
+  return detail.value?.id === id ? detail.value : result.value.items.find((row) => row.id === id) ?? null;
+});
+const rule = computed(() => (rules.value[selected.value?.site_uid] ?? []).find((item) => item.field === selected.value?.field) ?? null);
+
+function setView(patch) {
+  router.replace({ query: viewQuery({ ...view.value, ...patch }) });
+}
+// Another status or filter is another list: back to its first page, panel closed.
+const changeView = (patch) => setView({ ...patch, page: 1, alarm: null });
+const open = (id) => setView({ alarm: id });
+
+function close() {
+  const id = view.value.alarm;
+  setView({ alarm: null });
+  nextTick(() => document.getElementById(alarmRowId(id))?.focus());
+}
+
+function onKey(event) {
+  if (event.key === 'Escape' && view.value.alarm) close(); // an unsaved note stays in `drafts`
+}
+
+// Only the newest request may write: the timer, the button and a new filter can overlap.
+let listSeq = 0;
+async function loadList() {
+  const seq = ++listSeq;
+  const key = listKey.value;
+  const { status, page } = view.value;
+  loading.value = true;
+  nowTick.value = Date.now();
+  try {
+    const answer = await getAlerts(listParams(view.value, PER_PAGE));
+    if (seq !== listSeq) return;
+    const items = Array.isArray(answer?.items) ? answer.items : [];
+    const total = Number(answer?.total ?? items.length);
+    loadError.value = false;
+    result.value = { key, status, page, items, total, counts: answer?.counts ?? null };
+    // The last alarm of the last page was closed: show the page before it.
+    if (!items.length && total > 0 && page > 1) setView({ page: Math.ceil(total / PER_PAGE) });
+  } catch (e) {
+    if (seq !== listSeq) return;
+    logger.error('Failed to load alarms:', e);
+    loadError.value = true;
+    // Rows of another filter must not stand in for this one.
+    if (result.value.key !== key) result.value = { ...NOTHING, counts: result.value.counts };
+  } finally {
+    if (seq === listSeq) loading.value = false;
+  }
+}
+
+async function loadDetail() {
+  const id = view.value.alarm;
+  if (!id) {
+    detail.value = null;
+    return;
+  }
+  try {
+    const alarm = await getAlert(id);
+    if (view.value.alarm === id) detail.value = alarm;
+  } catch (e) {
+    if (view.value.alarm !== id) return;
+    logger.error('Failed to load the alarm:', e);
+    if (selected.value) return; // the list's row still says enough
+    toast.error(e?.response?.status === 404 ? 'Alarm itu tidak ditemukan.' : 'Alarm itu belum bisa dimuat.');
+    setView({ alarm: null });
+  }
+}
+
+const refresh = () => Promise.all([loadList(), loadDetail()]);
+
+async function loadRules(alarm) {
+  const uid = alarm?.site_uid;
+  if (!uid || alarmKind(alarm) !== 'compliance' || rules.value[uid]) return;
+  try {
+    const list = await getAlertRules(uid);
+    rules.value = { ...rules.value, [uid]: Array.isArray(list) ? list : [] };
+  } catch (e) {
+    logger.error('Failed to load the site limits:', e); // the panel leaves the limit out
+  }
+}
+
+async function act(kind, note) {
+  const alarm = selected.value;
+  if (!alarm || saving.value) return;
+  saving.value = true;
+  try {
+    if (kind === 'resolve') await resolveAlert(alarm.id, note);
+    else await followupAlert(alarm.id, note);
+    delete drafts[alarm.id];
+    toast.success(kind === 'resolve' ? 'Alarm selesai.' : 'Tindak lanjut tersimpan.');
+  } catch (e) {
+    logger.error('Failed to save the alarm follow-up:', e);
+    // 409: it ended on its own meanwhile; the refresh below shows how.
+    toast.error(e?.response?.data?.detail || 'Tindak lanjut belum tersimpan. Coba lagi.');
+    if (e?.response?.status !== 409) return;
+    delete drafts[alarm.id];
+  } finally {
+    saving.value = false;
+  }
+  notifyAlarmsChanged();
+  await refresh();
+  nextTick(() => panel.value?.focusHeading()); // the pressed button may be gone
+}
 
 async function loadSites() {
   try {
-    const res = await getSites({ per_page: 100 });
-    sites.value = res?.items || (Array.isArray(res) ? res : []);
-  } catch {
-    sites.value = [];
+    const answer = await getSites({ per_page: 100 });
+    sites.value = answer?.items || (Array.isArray(answer) ? answer : []);
+  } catch (e) {
+    logger.error('Failed to load sites:', e);
   }
 }
 
-async function load() {
-  loading.value = true;
-  try {
-    const params = { page: page.value, per_page: perPage.value };
-    if (filters.threshold_type) params.threshold_type = filters.threshold_type;
-    if (filters.category) params.category = filters.category;
-    if (filters.site_uid) params.site_uid = filters.site_uid;
-    if (filters.status && filters.status !== 'all') params.status = filters.status;
-    const res = await getAlerts(params);
-    alerts.value = res?.items || [];
-    total.value = res?.total ?? alerts.value.length;
-  } catch (err) {
-    toast.error(err.response?.data?.detail || 'Gagal memuat data alarm');
-    alerts.value = [];
-    total.value = 0;
-  } finally {
-    loading.value = false;
-  }
-}
-
-function applyFilters() {
-  page.value = 1;
-  load();
-}
-
-function changePage(p) {
-  if (p < 1 || p > totalPages.value) return;
-  page.value = p;
-  load();
-}
-
-const modal = reactive({ open: false, mode: 'followup', alert: null });
-
-function openModal(mode, alert) {
-  modal.mode = mode;
-  modal.alert = alert;
-  modal.open = true;
-}
-
-function closeModal() {
-  modal.open = false;
-  modal.alert = null;
-}
-
-async function handleSubmit({ note }) {
-  const alert = modal.alert;
-  if (!alert) return;
-  try {
-    if (modal.mode === 'resolve') {
-      await resolveAlert(alert.id, note);
-      toast.success('Alarm berhasil diselesaikan');
-    } else {
-      await followupAlert(alert.id, note);
-      toast.success('Catatan tindak lanjut tersimpan');
-    }
-    closeModal();
-    load();
-  } catch (err) {
-    toast.error(err.response?.data?.detail || 'Gagal menyimpan tindak lanjut');
-  }
-}
+watch(listKey, loadList);
+watch(() => view.value.alarm, loadDetail);
+watch(selected, loadRules);
+// Focus the panel's heading when an alarm opens (keyboard and screen readers).
+watch(() => selected.value?.id, (id) => {
+  if (id) nextTick(() => panel.value?.focusHeading());
+});
 
 onMounted(() => {
   loadSites();
-  load();
+  refresh();
+  timer = setInterval(refresh, 60000);
+  window.addEventListener('keydown', onKey);
+});
+onUnmounted(() => {
+  if (timer) clearInterval(timer);
+  window.removeEventListener('keydown', onKey);
 });
 </script>

@@ -1,194 +1,133 @@
 <template>
-  <div class="relative" ref="dropdownRef">
-    <!-- Bell button -->
+  <div ref="root" class="relative" @keydown.esc.stop="shut">
     <button
-      @click="toggleDropdown"
-      class="relative w-9 h-9 rounded-lg hover:bg-slate-100 flex items-center justify-center transition-colors"
-      aria-label="Notifikasi"
+      ref="bell"
+      type="button"
+      class="relative flex h-9 w-9 items-center justify-center rounded-lg transition-colors hover:bg-[#EEF4F4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+      :aria-label="activeCount ? `Alarm, ${activeCount} belum ditindaklanjuti` : 'Alarm'"
+      :aria-expanded="open ? 'true' : 'false'"
+      @click="toggle"
     >
-      <i class="fas fa-bell text-slate-500 text-sm"></i>
+      <i class="fas fa-bell text-sm text-muted" aria-hidden="true"></i>
       <span
         v-if="activeCount > 0"
-        class="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1 leading-none"
-      >
-        {{ activeCount > 99 ? '99+' : activeCount }}
-      </span>
+        class="absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-danger px-1 text-[10px] font-bold leading-none text-white"
+        aria-hidden="true"
+      >{{ activeCount > 99 ? '99+' : activeCount }}</span>
     </button>
 
-    <!-- Dropdown panel -->
     <Transition name="dropdown">
-      <div
-        v-if="open"
-        class="absolute right-0 top-full mt-2 w-80 bg-white rounded-xl shadow-lg border border-slate-100 z-50 overflow-hidden"
-      >
-        <!-- Header -->
-        <div class="flex items-center justify-between px-4 py-3 border-b border-slate-100">
-          <span class="text-sm font-bold text-slate-800">Notifikasi</span>
-          <span v-if="activeCount > 0" class="text-xs font-mono text-red-500">{{ activeCount }} aktif</span>
-        </div>
+      <div v-if="open" class="absolute right-0 top-full z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-[#DCE6E6] bg-white text-ink shadow-lg">
+        <p class="border-b border-line px-4 py-3 text-sm font-bold">Belum ditindaklanjuti<span v-if="activeCount" class="ml-1.5 font-normal tabular-nums text-muted">{{ activeCount }}</span></p>
 
-        <!-- Loading -->
-        <div v-if="loading" class="px-4 py-6 text-center text-sm text-slate-400">
-          <i class="fas fa-spinner fa-spin mr-2"></i>Memuat...
-        </div>
-
-        <!-- Empty -->
-        <div v-else-if="!alerts.length" class="px-4 py-6 text-center text-sm text-slate-400">
-          <i class="fas fa-check-circle text-emerald-400 text-2xl mb-2 block"></i>
-          Tidak ada alert aktif
-        </div>
-
-        <!-- Alert list, grouped by site -->
+        <p v-if="loading && !alerts.length" class="px-4 py-6 text-center text-[13px] text-muted">Memuat alarm…</p>
+        <p v-else-if="failed" class="px-4 py-6 text-center text-[13px] text-muted">Alarm belum bisa dimuat.</p>
+        <p v-else-if="!alerts.length" class="px-4 py-6 text-center text-[13px] text-muted">Tidak ada alarm yang menunggu tindak lanjut.</p>
         <div v-else class="max-h-96 overflow-y-auto">
-          <div v-for="grp in groupedAlerts" :key="grp.site_name">
-            <!-- Site header -->
-            <div class="px-4 py-1.5 bg-slate-50 border-y border-slate-100 flex items-center justify-between sticky top-0 z-10">
-              <span class="text-[11px] font-bold text-slate-600 truncate">{{ grp.site_name }}</span>
-              <span class="text-[10px] text-slate-400 shrink-0 ml-2">{{ grp.items.length }} alert</span>
-            </div>
-            <div class="divide-y divide-slate-50">
-              <div
-                v-for="alert in grp.items"
-                :key="alert.id"
-                class="px-4 py-2.5 hover:bg-slate-50 transition-colors"
-                :class="alert.threshold_type === 'danger' ? 'border-l-2 border-red-500' : 'border-l-2 border-amber-400'"
-              >
-                <div class="flex items-start justify-between gap-2">
-                  <div class="flex-1 min-w-0">
-                    <div class="text-sm font-semibold" :class="alert.threshold_type === 'danger' ? 'text-red-600' : 'text-amber-600'">
-                      <i v-if="isDataQuality(alert)" class="fas fa-wrench text-[10px] mr-1"></i>
-                      {{ getAlertTitle(alert) }}:
-                      <span class="font-mono">{{ alert.field === 'device_offline' ? 'Offline' : formatAlertValue(alert) }}</span>
-                    </div>
-                    <div v-if="isDataQuality(alert) && alert.detail" class="text-[11px] text-slate-400 mt-0.5">{{ alert.detail }}</div>
-                    <div class="text-xs text-slate-400 mt-0.5 font-mono">{{ getRelativeTime(alert.triggered_at) }}</div>
-                  </div>
-                  <button
-                    @click.stop="handleAcknowledge(alert.id)"
-                    class="shrink-0 text-[10px] font-bold px-2 py-1 rounded border border-slate-200 text-slate-500 hover:bg-slate-100 transition-colors mt-0.5"
-                  >
-                    ACK
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+          <section v-for="group in groups" :key="group.site" :aria-label="group.site">
+            <h4 class="truncate bg-[#F7FAFA] px-4 py-1.5 text-[12.5px] font-semibold text-muted">{{ group.site }}</h4>
+            <router-link
+              v-for="alert in group.items"
+              :key="alert.id"
+              :to="{ path: '/alarms', query: { alarm: alert.id } }"
+              class="flex items-start gap-2.5 border-t border-line px-4 py-2.5 hover:bg-[#F7FAFA] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+              @click="open = false"
+            >
+              <span class="mt-1.5 h-2 w-2 shrink-0 rounded-full" :class="alarmMeta(alert).dot" aria-hidden="true"></span>
+              <span class="min-w-0">
+                <span class="block text-[13px] font-semibold leading-snug">{{ alarmTitle(alert) }}</span>
+                <span class="block text-xs font-semibold" :class="alarmMeta(alert).text">{{ alarmStatusText(alert) }}</span>
+              </span>
+            </router-link>
+          </section>
         </div>
 
-        <!-- Footer -->
-        <div v-if="alerts.length" class="px-4 py-2.5 border-t border-slate-100 text-center">
-          <span class="text-xs text-slate-400">Klik ACK untuk konfirmasi tiap alert</span>
-        </div>
+        <router-link to="/alarms" class="block border-t border-line px-4 py-2.5 text-center text-[13px] font-semibold text-primary hover:underline" @click="open = false">Buka halaman Alarm</router-link>
       </div>
     </Transition>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useApi } from '@/Composables/useApi';
-import { getRelativeTime, getSensorUnit } from '@/Utils/helpers';
-import { loggerAlertTitle } from '@/Utils/loggerDiagnosis.js';
+import { alarmMeta, alarmStatusText, alarmTitle, onAlarmsChanged } from '@/Utils/alarms.js';
 
-const { getAlertCount, getAlerts, acknowledgeAlert } = useApi();
+// The bell in the top bar: the newest alarms nobody has followed up, by site.
+// Each opens on the Alarm page, where the follow-up is recorded with a name.
+const { getAlertCount, getAlerts } = useApi();
 
 const open = ref(false);
 const loading = ref(false);
+const failed = ref(false);
 const activeCount = ref(0);
 const alerts = ref([]);
-const dropdownRef = ref(null);
+const root = ref(null);
+const bell = ref(null);
 
-// Group alerts by site so the same location isn't repeated on every row.
-const groupedAlerts = computed(() => {
-  const map = new Map();
-  for (const a of alerts.value) {
-    const key = a.site_name || 'Lainnya';
-    if (!map.has(key)) map.set(key, []);
-    map.get(key).push(a);
+const groups = computed(() => {
+  const bySite = new Map();
+  for (const alert of alerts.value) {
+    const site = alert.site_name || 'Lainnya';
+    if (!bySite.has(site)) bySite.set(site, []);
+    bySite.get(site).push(alert);
   }
-  return Array.from(map, ([site_name, items]) => ({ site_name, items }));
+  return Array.from(bySite, ([site, items]) => ({ site, items }));
 });
 
-const FIELD_LABELS = {
-  ph: 'pH', tss: 'TSS', cod: 'COD', nh3n: 'NH3-N', temp: 'Temperatur',
-  debit: 'Debit Air', noise: 'Kebisingan', pm25: 'PM2.5', pm10: 'PM10',
-  device_offline: 'Perangkat Offline',
-};
-
-const getFieldLabel = (field) => FIELD_LABELS[field] || field.toUpperCase();
-
-const ANOMALY_LABELS = {
-  implausible: 'Nilai tidak wajar', flatline: 'Sensor nyangkut',
-  spike: 'Lonjakan', drift: 'Drift kalibrasi',
-};
-const isDataQuality = (a) => a.category === 'data_quality';
-const getAlertTitle = (a) => {
-  if (a.category === 'logger') return loggerAlertTitle(a);
-  return isDataQuality(a)
-    ? `${getFieldLabel(a.field)} — ${ANOMALY_LABELS[a.anomaly_type] || 'Kualitas data'}`
-    : `${getFieldLabel(a.field)}`;
-};
-
-const formatAlertValue = (alert) => {
-  if (alert.category === 'logger') return alert.detail || '—';
-  const unit = getSensorUnit(alert.field);
-  return `${Number(alert.value).toFixed(2)}${unit ? ' ' + unit : ''}`;
-};
-
-const fetchCount = async () => {
+async function fetchCount() {
   try {
-    const res = await getAlertCount('active');
-    activeCount.value = res?.count ?? 0;
+    const answer = await getAlertCount('active');
+    activeCount.value = answer?.count ?? 0;
   } catch {
-    // silent
+    // silent: the badge keeps its last known value
   }
-};
+}
 
-const fetchAlerts = async () => {
+async function fetchAlerts() {
   loading.value = true;
   try {
-    const res = await getAlerts({ status: 'active', limit: 20 });
-    alerts.value = Array.isArray(res) ? res : [];
-    activeCount.value = alerts.value.length;
+    const answer = await getAlerts({ status: 'active', limit: 20 });
+    alerts.value = Array.isArray(answer) ? answer : [];
+    failed.value = false;
   } catch {
     alerts.value = [];
+    failed.value = true;
   } finally {
     loading.value = false;
   }
-};
+}
 
-const toggleDropdown = () => {
+function toggle() {
   open.value = !open.value;
-  if (open.value) fetchAlerts();
-};
-
-const handleAcknowledge = async (alertId) => {
-  try {
-    await acknowledgeAlert(alertId);
-    alerts.value = alerts.value.filter(a => a.id !== alertId);
-    activeCount.value = Math.max(0, activeCount.value - 1);
-  } catch {
-    // silent
+  if (open.value) {
+    fetchAlerts();
+    fetchCount(); // the list holds 20 at most; the number is counted by the server
   }
-};
+}
 
-const handleOutsideClick = (e) => {
-  if (dropdownRef.value && !dropdownRef.value.contains(e.target)) {
-    open.value = false;
-  }
-};
+function shut() {
+  if (!open.value) return;
+  open.value = false;
+  bell.value?.focus();
+}
+
+function onOutsideClick(event) {
+  if (root.value && !root.value.contains(event.target)) open.value = false;
+}
 
 let pollInterval;
-
+let unsubscribe;
 onMounted(() => {
   fetchCount();
   pollInterval = setInterval(fetchCount, 30000);
-  document.addEventListener('click', handleOutsideClick);
+  unsubscribe = onAlarmsChanged(fetchCount);
+  document.addEventListener('click', onOutsideClick);
 });
-
 onUnmounted(() => {
   clearInterval(pollInterval);
-  document.removeEventListener('click', handleOutsideClick);
+  unsubscribe?.();
+  document.removeEventListener('click', onOutsideClick);
 });
 </script>
 
