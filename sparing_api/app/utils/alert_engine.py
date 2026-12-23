@@ -10,6 +10,10 @@ from app.utils.time import as_utc
 # by the mandatory-note rule that applies to manual closure.
 AUTO_RESOLVE_NOTE = "Pulih otomatis — nilai kembali normal"
 
+# Until the value is back within its limits a breach is one alarm, also while
+# somebody follows it up.
+OPEN_STATUSES = ("active", "acknowledged")
+
 DEFAULT_ALERT_RULES = [
     {"field": "ph",    "warning_min": 6.5, "warning_max": 8.5, "danger_min": 6.0,  "danger_max": 9.0},
     {"field": "tss",   "warning_min": None, "warning_max": 150, "danger_min": None, "danger_max": 200},
@@ -99,28 +103,24 @@ async def trigger_alerts(
 
                 threshold_type = _determine_threshold_type(float(value), rule)
 
-                # One active compliance alert per (site, field) — a persisting
-                # breach must not spawn a new alert every cycle. `.first()` keeps
-                # this robust against historical duplicates.
+                # One open compliance alert per (site, field): a persisting breach
+                # adds no alert and sends no e-mail. Earlier versions could leave
+                # two; the unhandled one then tracks the level.
+                open_alert = (
+                    Alert.site_id == site_id,
+                    Alert.field == rule.field,
+                    Alert.category == "compliance",
+                    Alert.status.in_(OPEN_STATUSES),
+                )
                 existing = (await db.execute(
-                    select(Alert).where(
-                        Alert.site_id == site_id,
-                        Alert.field == rule.field,
-                        Alert.category == "compliance",
-                        Alert.status == "active",
-                    ).limit(1)
+                    select(Alert).where(*open_alert).order_by(Alert.status != "active", Alert.id).limit(1)
                 )).scalars().first()
 
                 if threshold_type is None:
-                    # Back within limits — resolve the active alert (recovery).
+                    # Back within limits — resolve what is open (recovery).
                     if existing is not None:
                         await db.execute(
-                            update(Alert).where(
-                                Alert.site_id == site_id,
-                                Alert.field == rule.field,
-                                Alert.category == "compliance",
-                                Alert.status == "active",
-                            ).values(
+                            update(Alert).where(*open_alert).values(
                                 status="resolved",
                                 resolved_at=datetime.now(timezone.utc),
                                 # coalesce keeps an operator's in-progress note
@@ -135,7 +135,8 @@ async def trigger_alerts(
                     if existing.threshold_type != threshold_type:
                         existing.threshold_type = threshold_type
                         existing.value = float(value)
-                        existing.triggered_at = event_ts
+                        if existing.status == "active":   # else it would start after its own follow-up
+                            existing.triggered_at = event_ts
                         changed = True
                     continue
 
@@ -200,7 +201,7 @@ async def check_offline_devices(db: AsyncSession) -> None:
         open_alerts = (await db.execute(
             select(Alert).where(
                 Alert.field == "device_offline",
-                Alert.status.in_(("active", "acknowledged")),
+                Alert.status.in_(OPEN_STATUSES),
             ).order_by(Alert.triggered_at, Alert.id)
         )).scalars().all()
         open_by_site: dict[int, list[Alert]] = {}

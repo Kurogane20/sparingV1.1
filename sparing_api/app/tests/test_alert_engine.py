@@ -1,5 +1,8 @@
+import asyncio
+import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -186,3 +189,79 @@ async def test_backfilled_breach_does_not_open_alert(db_session, monkeypatch):
     )
 
     assert (await db_session.execute(select(Alert))).scalars().all() == []
+
+
+# ── One alarm until the value is back within its limits ────────────────
+
+async def _breach_under_way(db_session, monkeypatch, **alert):
+    """A site whose TSS alarm somebody already follows up."""
+    site = Site(uid="ALERT-ONE", name="Test", company_name="C", is_active=True)
+    db_session.add(site)
+    await db_session.flush()
+    db_session.add_all([
+        AlertRule(site_id=site.id, field="tss", warning_max=150, danger_max=200, is_active=True),
+        Alert(**{
+            "site_id": site.id, "field": "tss", "value": 250, "threshold_type": "danger", "category": "compliance",
+            "status": "acknowledged", "triggered_at": datetime(2026, 12, 24, 1, 0, tzinfo=timezone.utc),
+            "followup_note": "Pompa diganti", "followup_at": datetime(2026, 12, 24, 2, 0, tzinfo=timezone.utc), **alert,
+        }),
+    ])
+    await db_session.commit()
+    _patch_session(monkeypatch, db_session)
+    mails = []
+
+    async def _mail(site_id, site_uid, data):
+        mails.append(data["tss"])
+
+    # Stands in for the whole module: the SMTP library need not be installed here.
+    monkeypatch.setitem(sys.modules, "app.utils.email", SimpleNamespace(send_alert_emails=_mail))
+
+    async def reading(value, hour):
+        await trigger_alerts(site_id=site.id, site_uid=site.uid, device_uid="D", data={"tss": value},
+                             measurement_ts=datetime(2026, 12, 24, hour, 0, tzinfo=timezone.utc))
+        await asyncio.sleep(0)   # lets the e-mail task run
+        return (await db_session.execute(
+            select(Alert).order_by(Alert.id).execution_options(populate_existing=True))).scalars().all()
+
+    return reading, mails
+
+
+@pytest.mark.anyio
+async def test_a_followed_up_breach_stays_one_alarm_without_new_mail(db_session, monkeypatch):
+    reading, mails = await _breach_under_way(db_session, monkeypatch)
+    for hour in (3, 4):
+        alerts = await reading(260, hour)
+        assert [a.status for a in alerts] == ["acknowledged"]
+    assert mails == []
+
+
+@pytest.mark.anyio
+async def test_recovery_closes_a_followed_up_alarm_and_the_next_breach_is_new(db_session, monkeypatch):
+    reading, mails = await _breach_under_way(db_session, monkeypatch)
+    [alert] = await reading(100, 3)
+    assert (alert.status, alert.followup_note) == ("resolved", "Pompa diganti")   # the operator's words stay
+    assert alert.resolved_at is not None
+    alerts = await reading(260, 4)
+    assert [a.status for a in alerts] == ["resolved", "active"]
+    assert mails == [260]
+
+
+@pytest.mark.anyio
+async def test_a_followed_up_warning_that_gets_worse_shows_it(db_session, monkeypatch):
+    reading, mails = await _breach_under_way(db_session, monkeypatch, threshold_type="warning", value=160)
+    [alert] = await reading(260, 3)
+    assert (alert.status, alert.threshold_type, alert.value) == ("acknowledged", "danger", 260)
+    # It began before it was followed up; moving the start would reverse the two.
+    assert as_utc(alert.triggered_at) == datetime(2026, 12, 24, 1, 0, tzinfo=timezone.utc)
+    assert mails == []
+
+
+@pytest.mark.anyio
+async def test_a_second_alarm_from_before_closes_with_the_first(db_session, monkeypatch):
+    reading, _ = await _breach_under_way(db_session, monkeypatch)
+    first = (await db_session.execute(select(Alert))).scalar_one()
+    db_session.add(Alert(site_id=first.site_id, field="tss", value=255, threshold_type="danger", status="active",
+                         triggered_at=datetime(2026, 12, 24, 2, 30, tzinfo=timezone.utc)))
+    await db_session.commit()
+    assert [a.status for a in await reading(260, 3)] == ["acknowledged", "active"]
+    assert [a.status for a in await reading(100, 4)] == ["resolved", "resolved"]
