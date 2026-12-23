@@ -218,8 +218,8 @@ export function useApi() {
 
   // Alerts endpoints
   const getAlerts = (params = {}) => request('GET', '/alerts', null, { params });
+  const getAlert = (alertId) => request('GET', `/alerts/${alertId}`);
   const getAlertCount = (status = 'active', siteUid = null) => request('GET', '/alerts/count', null, { params: { status, ...(siteUid ? { site_uid: siteUid } : {}) } });
-  const acknowledgeAlert = (alertId) => request('PATCH', `/alerts/${alertId}/acknowledge`);
   const followupAlert = (alertId, note) => request('PATCH', `/alerts/${alertId}/followup`, { note: note ?? null });
   const resolveAlert = (alertId, note) => request('PATCH', `/alerts/${alertId}/resolve`, { note });
 
@@ -303,8 +303,8 @@ export function useApi() {
     deleteAlertRule,
     // Alerts
     getAlerts,
+    getAlert,
     getAlertCount,
-    acknowledgeAlert,
     followupAlert,
     resolveAlert,
     // Site Device Key

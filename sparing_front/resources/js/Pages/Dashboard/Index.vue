@@ -135,7 +135,6 @@
 
     <AlertFollowupModal
       :open="followupOpen"
-      mode="followup"
       :alert="followupTarget"
       @close="closeFollowup"
       @submit="submitFollowup"
@@ -193,6 +192,7 @@ import PageHeader from '@/Components/PageHeader.vue';
 import StatusBadge from '@/Components/StatusBadge.vue';
 import DataTable from '@/Components/DataTable.vue';
 import AlertFollowupModal from '@/Components/AlertFollowupModal.vue';
+import { notifyAlarmsChanged } from '@/Utils/alarms.js';
 import PeriodFilter from '@/Components/Dashboard/PeriodFilter.vue';
 import MonitoringEventList from '@/Components/Dashboard/MonitoringEventList.vue';
 import SiteStatusChips from '@/Components/Dashboard/SiteStatusChips.vue';
@@ -742,8 +742,9 @@ const submitFollowup = async ({ note }) => {
   followupSaving.value = true;
   try {
     await followupAlert(target.id, note);
-    toast.success('Catatan tindak lanjut tersimpan');
+    toast.success('Tindak lanjut tersimpan.');
     closeFollowup();
+    notifyAlarmsChanged();
     await loadStats();
   } catch (e) {
     logger.error('Failed to save alert follow-up:', e);
