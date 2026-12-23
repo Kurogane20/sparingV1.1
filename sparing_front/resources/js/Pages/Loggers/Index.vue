@@ -3,16 +3,20 @@
     <PageHeader
       :crumb="['Beranda', 'Logger']"
       title="Monitoring Logger"
-      subtitle="Kondisi logger di tiap lokasi: apa yang terjadi, sejak kapan, dan apa yang perlu dilakukan."
+      subtitle="Kondisi logger di tiap lokasi. Klik baris untuk rincian."
     >
       <template #actions>
-        <div class="flex flex-wrap items-center gap-2 text-xs text-muted">
-          <span class="tabular-nums">{{ summary }}</span>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+          <span v-if="!groups.length && !loading && !loadError" class="text-muted">{{ summary }}</span>
+          <span v-for="group in groups" :key="group.key" class="inline-flex items-center gap-1.5 font-semibold tabular-nums text-ink">
+            <span class="h-2 w-2 rounded-full" :class="STATE_META[group.key].dot" aria-hidden="true"></span>
+            {{ group.rows.length }} {{ group.label.toLowerCase() }}
+          </span>
           <button
             type="button"
-            class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold text-muted transition-colors hover:bg-[#EEF4F4] disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            class="flex items-center gap-1.5 rounded-lg border border-[#DCE6E6] bg-white px-3 py-1.5 font-semibold text-ink transition-colors hover:border-[#A9C4C5] hover:bg-[#F7FAFA] disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             :disabled="loading"
-            @click="refresh"
+            @click="reload"
           >
             <i class="fas fa-sync-alt" :class="{ 'animate-spin': loading }" aria-hidden="true"></i>
             Muat ulang
@@ -30,20 +34,39 @@
       aria-busy="true"
       aria-label="Memuat diagnosis logger"
     ></div>
-    <ul v-else-if="rows.length" class="overflow-hidden rounded-xl border border-line bg-white" aria-label="Logger per lokasi">
-      <LoggerRow
-        v-for="row in rows"
-        :key="row.site_uid"
-        :row="row"
-        :incidents="incidentsBySite[row.site_uid] || []"
-        :expanded="expanded.has(row.site_uid)"
-        :events="eventsBySite[row.site_uid] || []"
-        :events-loading="eventsLoading.has(row.site_uid)"
+    <div
+      v-else-if="rows.length"
+      :class="selectedRow ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-start lg:gap-4 xl:grid-cols-[minmax(0,1fr)_33rem]' : ''"
+    >
+      <LoggerList
+        :rows="rows"
+        :incidents-by-site="incidentsBySite"
+        :selected="selectedUid"
+        :compact="!!selectedRow"
+        :history-failed="historyFailed"
         :now="nowTick"
-        @toggle="toggle(row)"
+        @select="select"
       />
-    </ul>
-    <p v-else-if="!loadError" class="rounded-xl border border-line bg-white px-4 py-6 text-[13px] text-muted">
+      <LoggerPanel
+        v-if="selectedRow"
+        ref="panel"
+        :key="selectedRow.site_uid"
+        :row="selectedRow"
+        :tab="activeTab"
+        :incidents="incidentsBySite[selectedRow.site_uid] || []"
+        :history-failed="historyFailed"
+        :events="selectedEvents.list"
+        :events-status="selectedEvents.status"
+        :events-has-more="selectedEvents.more"
+        :now="nowTick"
+        @close="close"
+        @update:tab="setTab"
+        @more-events="loadEvents(selectedRow.site_uid, true)"
+        @retry-events="loadEvents(selectedRow.site_uid)"
+        @retry-history="refresh"
+      />
+    </div>
+    <p v-else-if="!loadError" class="rounded-xl border border-[#DCE6E6] bg-white px-4 py-6 text-[13px] text-muted">
       Belum ada lokasi yang bisa ditampilkan.
     </p>
 
@@ -52,32 +75,41 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/PageHeader.vue';
-import LoggerRow from '@/Components/Loggers/LoggerRow.vue';
+import LoggerList from '@/Components/Loggers/LoggerList.vue';
+import LoggerPanel from '@/Components/Loggers/LoggerPanel.vue';
 import UnknownLoggers from '@/Components/Loggers/UnknownLoggers.vue';
 import { useApi } from '@/Composables/useApi';
 import { useAuth } from '@/Composables/useAuth';
-import { summaryText } from '@/Utils/loggerDiagnosis.js';
+import { STATE_META, groupRows, panelTabs, rowDomId, summaryText } from '@/Utils/loggerDiagnosis.js';
 import logger from '@/Utils/logger';
 
-// The Logger page as a diagnosis list (logger-diagnosis spec, Bagian 4): one
-// row per logger, worst first, each saying what is wrong and what to do.
+// The Logger page: a grouped list and, for the chosen logger, a panel with
+// tabs. The open logger and tab live in the URL
+// (?logger=<site_uid>&tab=<tab>) so a link opens the same view.
 const { getLoggerDiagnosis, getLoggerIncidents, getLoggerRejections, getLoggerEvents } = useApi();
 const { isAdmin } = useAuth();
+const route = useRoute();
+const router = useRouter();
+
+const EVENTS_PER_PAGE = 100;
+const NO_EVENTS = { list: [], page: 0, more: false, status: 'idle' };
 
 const rows = ref([]);
 const incidents = ref([]);
 const rejections = ref([]);
 const loading = ref(false);
 const loadError = ref(false);
-const expanded = ref(new Set());
-const eventsBySite = ref({});
-const eventsLoading = ref(new Set()); // site_uids whose events are being fetched
+const historyFailed = ref(false);
+const eventsBySite = ref({}); // site_uid -> { list, page, more, status }
 const nowTick = ref(Date.now());
+const panel = ref(null);
 let timer = null;
 
+const groups = computed(() => groupRows(rows.value));
 const summary = computed(() => summaryText(rows.value));
 const incidentsBySite = computed(() => {
   const map = {};
@@ -85,6 +117,44 @@ const incidentsBySite = computed(() => {
   return map;
 });
 const unknownRejections = computed(() => rejections.value.filter((r) => !r.site_uid));
+
+const selectedUid = computed(() => (typeof route.query.logger === 'string' ? route.query.logger : null));
+const selectedRow = computed(() => rows.value.find((r) => r.site_uid === selectedUid.value) ?? null);
+const activeTab = computed(() => {
+  const want = typeof route.query.tab === 'string' ? route.query.tab : 'ringkasan';
+  return selectedRow.value && panelTabs(selectedRow.value).some((t) => t.key === want) ? want : 'ringkasan';
+});
+const selectedEvents = computed(() => (selectedUid.value && eventsBySite.value[selectedUid.value]) || NO_EVENTS);
+
+function setQuery(uid, tab) {
+  const query = { ...route.query };
+  if (uid) {
+    query.logger = uid;
+    query.tab = tab;
+  } else {
+    delete query.logger;
+    delete query.tab;
+  }
+  router.replace({ query });
+}
+
+function select(uid) {
+  if (uid !== selectedUid.value) setQuery(uid, activeTab.value);
+}
+
+function setTab(tab) {
+  if (selectedUid.value) setQuery(selectedUid.value, tab);
+}
+
+function close() {
+  const uid = selectedUid.value;
+  setQuery(null);
+  nextTick(() => document.getElementById(rowDomId(uid))?.focus());
+}
+
+function onKey(event) {
+  if (event.key === 'Escape' && selectedUid.value) close();
+}
 
 // Only the newest refresh may write: the timer and the button can overlap.
 let refreshSeq = 0;
@@ -98,11 +168,14 @@ async function refresh() {
   if (diagnosis.status === 'fulfilled') {
     rows.value = Array.isArray(diagnosis.value) ? diagnosis.value : [];
     loadError.value = false;
+    // A logger that left the list (deactivated, or a stale link) closes its panel.
+    if (selectedUid.value && !selectedRow.value) setQuery(null);
   } else {
     loadError.value = true;
     logger.error('Failed to load logger diagnosis:', diagnosis.reason);
   }
-  // The history only colours the strips; without it the rows still say what is wrong.
+  // The history only colours the strips and fills Riwayat; the rows still say what is wrong.
+  historyFailed.value = history.status !== 'fulfilled';
   if (history.status === 'fulfilled') {
     incidents.value = Array.isArray(history.value) ? history.value : [];
   } else {
@@ -120,37 +193,54 @@ async function refresh() {
   }
 }
 
-async function toggle(row) {
-  const next = new Set(expanded.value);
-  if (next.has(row.site_uid)) {
-    next.delete(row.site_uid);
-    expanded.value = next;
-    return;
-  }
-  next.add(row.site_uid);
-  expanded.value = next;
-  // Raw events only for those who see the technical section: loaded once,
-  // one request per site at a time, and retried on the next expand if it failed.
-  const id = row.site_uid;
-  if (!row.tech || eventsBySite.value[id] || eventsLoading.value.has(id)) return;
-  eventsLoading.value = new Set([...eventsLoading.value, id]);
+// Log tab (admins): one page per request; loaded once per logger, `more` appends
+// the next page, a failure keeps what was loaded and can be retried.
+async function loadEvents(uid, more = false) {
+  const row = rows.value.find((r) => r.site_uid === uid);
+  if (!row?.tech) return;
+  const current = eventsBySite.value[uid] ?? NO_EVENTS;
+  if (current.status === 'loading' || (!more && current.status === 'ready')) return;
+  const page = more ? current.page + 1 : 1;
+  eventsBySite.value = { ...eventsBySite.value, [uid]: { ...current, status: 'loading' } };
   try {
-    const list = await getLoggerEvents({ site_uid: id, limit: 50 });
-    eventsBySite.value = { ...eventsBySite.value, [id]: Array.isArray(list) ? list : (list?.items || []) };
+    const res = await getLoggerEvents({ site_uid: uid, page, per_page: EVENTS_PER_PAGE });
+    const items = Array.isArray(res?.items) ? res.items : [];
+    // Events that arrived since page 1 push older ones onto the next page again.
+    const known = new Set(more ? current.list.map((event) => event.id) : []);
+    const list = more ? [...current.list, ...items.filter((event) => !known.has(event.id))] : items;
+    eventsBySite.value = {
+      ...eventsBySite.value,
+      [uid]: { list, page, more: page * EVENTS_PER_PAGE < Number(res?.total ?? 0), status: 'ready' },
+    };
   } catch (e) {
     logger.error('Failed to load logger events:', e);
-  } finally {
-    const next = new Set(eventsLoading.value);
-    next.delete(id);
-    eventsLoading.value = next;
+    eventsBySite.value = { ...eventsBySite.value, [uid]: { ...current, status: 'error' } };
   }
 }
+
+// The button also renews the logs already read; the 60 s timer leaves them alone.
+function reload() {
+  eventsBySite.value = {};
+  refresh();
+  if (selectedRow.value && activeTab.value === 'log') loadEvents(selectedRow.value.site_uid);
+}
+
+watch([selectedRow, activeTab], ([row, tab]) => {
+  if (row && tab === 'log') loadEvents(row.site_uid);
+});
+
+// Focus the panel's heading when a logger opens (keyboard and screen readers).
+watch(selectedUid, (uid, previous) => {
+  if (uid && uid !== previous) nextTick(() => panel.value?.focusHeading());
+});
 
 onMounted(() => {
   refresh();
   timer = setInterval(refresh, 60000);
+  window.addEventListener('keydown', onKey);
 });
 onUnmounted(() => {
   if (timer) clearInterval(timer);
+  window.removeEventListener('keydown', onKey);
 });
 </script>

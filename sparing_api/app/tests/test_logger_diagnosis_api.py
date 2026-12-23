@@ -143,3 +143,12 @@ async def test_a_viewer_sees_only_their_sites(client, db_session):
     assert [r["site_uid"] for r in (await client.get("/logger/diagnosis", headers=headers)).json()] == ["A-LOG"]
     assert [i["site_uid"] for i in (await client.get("/logger/incidents", headers=headers)).json()] == ["A-LOG"]
     assert (await client.get("/logger/incidents?site_uid=B-LOG", headers=headers)).json() == []
+
+
+@pytest.mark.anyio
+async def test_diagnosis_rows_carry_the_site_registration_time(client, db_session):
+    site = await _site(db_session, "NEW-LOG")
+    headers = await _login(client, db_session, "viewer", "nv@x.io", site)
+    (row,) = (await client.get("/logger/diagnosis", headers=headers)).json()
+    assert row["site_uid"] == "NEW-LOG"
+    assert row["site_created_at"] is not None

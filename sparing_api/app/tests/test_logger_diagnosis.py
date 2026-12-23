@@ -39,7 +39,7 @@ def test_a_healthy_logger_is_normal():
     row = diagnose(_inp(status=_alive()), NOW)
     assert row["state"] == "normal"
     assert row["findings"] == []
-    assert row["headline"] == "Normal: melapor 1 menit lalu, kirim ke MM & KLHK berhasil."
+    assert row["headline"] == "Melapor 1 menit lalu, kirim ke MM & KLHK berhasil."
 
 
 def test_a_silent_logger_is_down_with_hints():
@@ -130,7 +130,7 @@ def test_sends_failing_for_three_hours():
     assert klhk["findings"][0]["title"] == "Kiriman ke KLHK gagal sejak 06:00 WIB."
     recent = diagnose(_inp(status=_alive(last_send_ok_klhk=False, klhk_fail_since=NOW - timedelta(hours=1))), NOW)
     assert recent["state"] == "normal"
-    assert recent["headline"] == "Normal: melapor 1 menit lalu."
+    assert recent["headline"] == "Melapor 1 menit lalu."
     mm = diagnose(_inp(status=_alive(mm_fail_since=NOW - timedelta(hours=3), buffer_depth=27)), NOW)
     assert mm["findings"][0]["title"] == "Data tertahan di logger (27 antrean), akan terkirim setelah koneksi pulih."
 
@@ -322,7 +322,7 @@ def test_the_viewer_cut_is_an_allowlist():
     row["evidence"] = {"secret": 1}                      # a field added later
     viewer = cut_for_role(row, "viewer")
     assert set(viewer) == {"site_uid", "site_name", "timezone", "state", "headline", "since",
-                           "last_heartbeat_at", "last_data_at", "findings"}
+                           "last_heartbeat_at", "last_data_at", "site_created_at", "findings"}
     assert "evidence" not in cut_for_role(row, "operator")
     assert cut_for_role(row, "admin")["evidence"] == {"secret": 1}
     assert set(cut_for_role(row, "nobody")) == set(viewer)
@@ -412,3 +412,12 @@ def test_local_text_names_the_site_zone():
     assert local_text(at, "Asia/Pontianak", NOW) == "1 Nov 10:12 WIB"
     assert local_text(at, "Asia/Kolkata", NOW) == "1 Nov 08:42 UTC+5:30"
     assert local_text(at, "Not/AZone", NOW) == "1 Nov 10:12 WIB"          # unknown zone: the site default
+
+
+def test_the_row_carries_when_the_site_was_registered():
+    created = datetime(2026, 11, 26, 3, 16, tzinfo=timezone.utc)
+    row = diagnose(_inp(status=_alive(), created_at=created), NOW)
+    assert row["site_created_at"] == "2026-11-26T03:16:00+00:00"
+    assert cut_for_role(row, "viewer")["site_created_at"] == "2026-11-26T03:16:00+00:00"
+    assert diagnose(_inp(status=_alive()), NOW)["site_created_at"] is None
+    assert unknown_row(_inp(created_at=created))["site_created_at"] == "2026-11-26T03:16:00+00:00"

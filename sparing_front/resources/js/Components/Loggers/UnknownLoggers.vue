@@ -20,13 +20,13 @@ const when = (ts) => formatDashboardTimestamp(parseUTC(ts), 'Asia/Jakarta');
 </script>
 
 <template>
-  <section class="mt-6 overflow-hidden rounded-xl border border-line bg-white" aria-labelledby="unknown-loggers-title">
-    <h2 id="unknown-loggers-title" class="border-b border-line px-4 py-3 text-[15px] font-bold text-ink md:px-6">Logger tak dikenal</h2>
-    <p v-if="!rejections.length" class="px-4 py-4 text-[13px] text-muted md:px-6">
+  <section class="mt-4 overflow-hidden rounded-xl border border-[#DCE6E6] bg-white" aria-labelledby="unknown-loggers-title">
+    <h2 id="unknown-loggers-title" class="border-b border-line px-5 py-3 text-[15px] font-bold text-ink">Logger tak dikenal</h2>
+    <p v-if="!rejections.length" class="px-5 py-4 text-[13px] text-muted">
       Tidak ada kiriman dari logger tak dikenal dalam 7 hari terakhir.
     </p>
     <ul v-else class="divide-y divide-line">
-      <li v-for="r in rejections" :key="`${r.uid}|${r.source}|${r.reason}`" class="px-4 py-3 text-[13px] md:px-6">
+      <li v-for="r in rejections" :key="`${r.uid}|${r.source}|${r.reason}`" class="px-5 py-3 text-[13px]">
         <span class="break-all font-mono font-semibold text-ink">{{ r.uid || '(token tak terbaca)' }}</span>
         <span class="text-muted"> · {{ r.source }} · {{ REASONS[r.reason] ?? r.reason }} · {{ r.count }}× · terakhir {{ when(r.last_at) }}</span>
         <span v-if="r.last_detail" class="block break-all font-mono text-xs text-muted">{{ r.last_detail }}</span>

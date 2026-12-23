@@ -52,7 +52,7 @@ FORMAT_ACTION = "Tim MM: periksa versi aplikasi logger. Operator tidak perlu ke 
 SENSOR_NAMES = {"ph": "pH", "tss": "TSS", "debit": "Debit", "cod": "COD", "nh3n": "NH₃-N"}
 # What each role may see (an allowlist: a field added to the row later stays hidden).
 ROW_KEYS = ("site_uid", "site_name", "timezone", "state", "headline", "since",
-            "last_heartbeat_at", "last_data_at")
+            "last_heartbeat_at", "last_data_at", "site_created_at")
 FINDING_KEYS = ("code", "kind", "severity", "since", "title")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
 _ZONE_ABBR = {7: "WIB", 8: "WITA", 9: "WIT"}   # whole-hour UTC offsets of Indonesia's zones
@@ -72,6 +72,7 @@ class SiteInputs:
     rejections: list = field(default_factory=list)   # {"source", "reason", "first_at", "last_at", "count", "last_detail"}
     open_kinds: set = field(default_factory=set)     # kinds with an open incident (hysteresis)
     concurrent_down: int = 1                 # silent loggers (this one included) within +-10 min
+    created_at: datetime | None = None       # sites.created_at: the strip leaves earlier days blank
 
 
 # ── text helpers ────────────────────────────────────────────────────────
@@ -361,13 +362,14 @@ def diagnose(inp: SiteInputs, now: datetime) -> dict:
         headline = findings[0]["title"]
     else:
         both_ok = st.get("last_send_ok_mm") is True and st.get("last_send_ok_klhk") is True
-        headline = (f"Normal: melapor {relative_text(hb, now)}"
+        headline = (f"Melapor {relative_text(hb, now)}"
                     + (", kirim ke MM & KLHK berhasil." if both_ok else "."))
     return {
         "site_uid": inp.uid, "site_name": inp.name, "timezone": inp.timezone,
         "state": state, "headline": headline,
         "since": findings[0]["since"] if findings else None,
         "last_heartbeat_at": iso(hb), "last_data_at": iso(inp.last_data_ts),
+        "site_created_at": iso(inp.created_at),
         "findings": findings,
         "device": _device(st, hb) if inp.status is not None else None,
         "tech": _tech(inp),
@@ -394,7 +396,8 @@ def sort_key(row: dict):
 def unknown_row(inp: SiteInputs) -> dict:
     return {"site_uid": inp.uid, "site_name": inp.name, "timezone": inp.timezone,
             "state": "unknown", "headline": "Diagnosis gagal dimuat.", "since": None,
-            "last_heartbeat_at": None, "last_data_at": None, "findings": []}
+            "last_heartbeat_at": None, "last_data_at": None,
+            "site_created_at": iso(inp.created_at), "findings": []}
 
 
 # ── causes of ended incidents ───────────────────────────────────────────
