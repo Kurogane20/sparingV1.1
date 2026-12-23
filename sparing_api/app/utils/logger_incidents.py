@@ -122,6 +122,7 @@ async def load_site_inputs(db: AsyncSession, now: datetime) -> list[SiteInputs]:
             last_data_ts=last_data.get(s.id), last_ingest_at=utc(s.last_ingest_at),
             events=events, rejections=rejections.get(s.id, []),
             open_kinds=open_kinds.get(s.id, set()), concurrent_down=concurrent(s.id),
+            created_at=utc(s.created_at),
         ))
     return out
 
