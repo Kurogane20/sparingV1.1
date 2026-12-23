@@ -41,7 +41,6 @@
           <span class="hidden sm:inline">Sesi berakhir otomatis setelah 30 menit tidak aktif</span>
           <a href="#" class="text-primary hover:underline">Helpdesk</a>
         </div>
-        <div class="font-mono">Zona waktu tampilan: WIB (UTC+7)</div>
       </footer>
     </div>
 
