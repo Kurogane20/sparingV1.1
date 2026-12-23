@@ -392,7 +392,8 @@ export function getDebitScale(snapshot, mode = 'normal') {
 const MINUTE_MS = 60 * 1000;
 const TIME_STEPS_MS = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440].map((minutes) => minutes * MINUTE_MS);
 
-function timezoneOffsetMs(timestamp, timeZone) {
+/** Milliseconds a zone is ahead of UTC at `timestamp` (0 for an unknown zone). */
+export function timezoneOffsetMs(timestamp, timeZone) {
   try {
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
       timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',

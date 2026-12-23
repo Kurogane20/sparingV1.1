@@ -68,6 +68,9 @@ docker compose exec api bash -lc "python seed.py"
 - `POST /ingest/bulk`
 
 - `GET /data?site_uid=...&date_from=...&date_to=...&page=1&per_page=50&order=desc&fields=ph,tss,debit`
+  - `interval=raw|hourly|daily`: averages per hour/day on the site's own clock (`date_from` required)
+  - `only=breach|flagged|status`: rows outside the site's limits, with a doubtful value, or with an operational status (averages: `breach`)
+  - `summary=1`: adds `summary.counts` per kind and `summary.fields` for the whole period
 - `GET /data/last?site_uid=...`
 
 - `GET /sites/{uid}/stats/last-seen`
