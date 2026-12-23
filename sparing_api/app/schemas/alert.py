@@ -43,6 +43,7 @@ class AlertOut(BaseModel):
     site_id: int
     site_uid: str
     site_name: str
+    site_timezone: str = "Asia/Jakarta"
     device_uid: str | None
     field: str
     value: float

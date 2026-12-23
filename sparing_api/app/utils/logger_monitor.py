@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import logger as applog
 from app.models.models import Alert, LoggerStatus, Site
+from app.utils.logger_diagnosis import SENSOR_NAMES, local_text
 from app.utils.logger_incidents import (close_open_incident, import_down_history,
                                         recompute_causes, sync_incidents)
 
@@ -88,7 +89,8 @@ async def scan_logger_liveness(db: AsyncSession) -> int:
                             site_id=site.id, device_uid=None, field=field,
                             value=0.0, threshold_type="warning", status="active",
                             triggered_at=now, category=LOGGER_CATEGORY,
-                            detail=f"Sensor {name.upper()} gagal dibaca sejak {fail_since:%H:%M} UTC",
+                            detail=f"Sensor {SENSOR_NAMES[name]} gagal dibaca sejak "
+                                   f"{local_text(fail_since, site.timezone or 'Asia/Jakarta', now)}.",
                         ))
 
     await db.commit()
