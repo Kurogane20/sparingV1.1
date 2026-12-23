@@ -66,8 +66,10 @@ Authorization: Bearer <access_token>
 ## User Roles
 
 - **admin**: Full access to all resources
-- **operator**: Can create/update sites and devices, ingest data
+- **operator**: Can update assigned sites and their devices, limits and alarms, and ingest data for them. A site an operator creates is assigned to them.
 - **viewer**: Read-only access to assigned sites only
+
+An operator or viewer without assigned sites sees no site. Assignments are read on every request, so a change counts at once.
 
 ---
 
@@ -474,7 +476,7 @@ Authorization: Bearer <admin_token>
 }
 ```
 
-#### Assign Viewer to Site (admin only)
+#### Assign Operator or Viewer to Site (admin only)
 ```http
 POST /admin/viewer-sites
 Authorization: Bearer <admin_token>
@@ -486,7 +488,7 @@ Content-Type: application/json
 }
 ```
 
-#### Unassign Viewer from Site (admin only)
+#### Unassign Operator or Viewer from Site (admin only)
 ```http
 DELETE /admin/viewer-sites
 Authorization: Bearer <admin_token>
@@ -498,7 +500,7 @@ Content-Type: application/json
 }
 ```
 
-#### List Viewer-Site Assignments (admin only)
+#### List Site Assignments (admin: all; others: their own)
 ```http
 GET /admin/viewer-sites
 Authorization: Bearer <admin_token>

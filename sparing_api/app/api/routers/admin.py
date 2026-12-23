@@ -7,14 +7,17 @@ from app.models.models import User, Site, ViewerSite
 
 router = APIRouter()
 
+# These accounts see only the sites in viewer_sites; an admin sees every site.
+ASSIGNABLE_ROLES = ("operator", "viewer")
+
 @router.post("/viewer-sites", dependencies=[Depends(require_roles("admin"))])
 async def assign_viewer(payload: dict, db: AsyncSession = Depends(get_db)):
-    # payload: user_id (viewer), site_uid
+    # payload: user_id (viewer/operator), site_uid
     user_id = int(payload["user_id"])
     site_uid = payload["site_uid"]
     u = (await db.execute(select(User).where(User.id==user_id))).scalar_one_or_none()
-    if not u or u.role != "viewer":
-        raise HTTPException(400, "Not a viewer")
+    if not u or u.role not in ASSIGNABLE_ROLES:
+        raise HTTPException(400, "Lokasi hanya bisa diberikan ke akun operator dan viewer")
     s = (await db.execute(select(Site).where(Site.uid==site_uid))).scalar_one_or_none()
     if not s:
         raise HTTPException(400, "Invalid site_uid")
@@ -26,12 +29,12 @@ async def assign_viewer(payload: dict, db: AsyncSession = Depends(get_db)):
 
 @router.delete("/viewer-sites", dependencies=[Depends(require_roles("admin"))])
 async def unassign_viewer(payload: dict, db: AsyncSession = Depends(get_db)):
-    # payload: user_id (viewer), site_uid
+    # payload: user_id (viewer/operator), site_uid
     user_id = int(payload["user_id"])
     site_uid = payload["site_uid"]
     u = (await db.execute(select(User).where(User.id==user_id))).scalar_one_or_none()
-    if not u or u.role != "viewer":
-        raise HTTPException(400, "Not a viewer")
+    if not u or u.role not in ASSIGNABLE_ROLES:
+        raise HTTPException(400, "Lokasi hanya bisa diberikan ke akun operator dan viewer")
     s = (await db.execute(select(Site).where(Site.uid==site_uid))).scalar_one_or_none()
     if not s:
         raise HTTPException(400, "Invalid site_uid")
@@ -41,19 +44,12 @@ async def unassign_viewer(payload: dict, db: AsyncSession = Depends(get_db)):
     await db.delete(vs); await db.commit()
     return {"ok": True}
 
-# @router.get("/viewer-sites", dependencies=[Depends(require_roles("admin"))])
-# async def list_viewer_sites(db: AsyncSession = Depends(get_db)):
-#     result = await db.execute(select(User).where(User.role=="viewer"))
-#     viewer_sites = result.scalars().all()
-#     return {"viewer_sites": [{"user_id": vs.user_id, "site_id": vs.site_id} for vs in viewer_sites]}
-
-# Di backend, ubah endpoint ini
 @router.get("/viewer-sites", dependencies=[Depends(require_roles("viewer", "operator", "admin"))])
 async def list_viewer_sites(current_user = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     # Join ke Site agar bisa mengembalikan uid (string) — frontend memakai site_uid, bukan id numerik
     stmt = select(ViewerSite.user_id, ViewerSite.site_id, Site.uid).join(Site, ViewerSite.site_id == Site.id)
     # Jika viewer/operator, filter by user_id mereka
-    if current_user.role in ["viewer", "operator"]:
+    if current_user.role in ASSIGNABLE_ROLES:
         stmt = stmt.where(ViewerSite.user_id == current_user.id)
     result = await db.execute(stmt)
     rows = result.all()

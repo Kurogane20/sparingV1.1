@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.security import hash_password
-from app.models.models import AlertRule, OperationalRule, Site, SiteMonitoringConfig, User
+from app.models.models import AlertRule, OperationalRule, Site, SiteMonitoringConfig, User, ViewerSite
 from app.schemas.alert import AlertRuleCreate, AlertRuleOut, AlertRuleUpdate
 
 
@@ -145,6 +145,8 @@ async def test_alert_rule_endpoint_persists_reference_and_audit_fields(client, d
     )
     site = Site(uid="MON-API", name="Monitor API", company_name="PT Test")
     db_session.add_all([operator, site])
+    await db_session.flush()
+    db_session.add(ViewerSite(user_id=operator.id, site_id=site.id))
     await db_session.commit()
 
     login = await client.post(

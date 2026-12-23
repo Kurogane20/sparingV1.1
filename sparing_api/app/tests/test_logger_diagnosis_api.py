@@ -53,7 +53,7 @@ async def test_diagnosis_is_cut_per_role(client, db_session):
     await _status(db_session, site, minutes_ago=180)
     admin = (await client.get("/logger/diagnosis", headers=await _login(client, db_session, "admin", "a@x.io"))).json()[0]
     assert admin["tech"]["uid"] == "L-1" and admin["device"] and admin["findings"][0]["action"]
-    operator = (await client.get("/logger/diagnosis", headers=await _login(client, db_session, "operator", "o@x.io"))).json()[0]
+    operator = (await client.get("/logger/diagnosis", headers=await _login(client, db_session, "operator", "o@x.io", site))).json()[0]
     assert "tech" not in operator and operator["device"] and "tech" not in operator["findings"][0]
     viewer = (await client.get("/logger/diagnosis", headers=await _login(client, db_session, "viewer", "v@x.io", site))).json()[0]
     assert "tech" not in viewer and "device" not in viewer and "action" not in viewer["findings"][0]
@@ -108,8 +108,9 @@ async def test_incidents_cover_the_window_and_hide_evidence_from_non_admins(clie
     assert closed["duration_min"] == 161 and closed["cause"] == "internet" and "evidence" in closed
     assert next(i for i in admin if not i["ended_at"])["site_uid"] == "L-1"
 
-    headers = await _login(client, db_session, "operator", "o@x.io")
-    assert all("evidence" not in i for i in (await client.get("/logger/incidents", headers=headers)).json())
+    headers = await _login(client, db_session, "operator", "o@x.io", site)
+    own = (await client.get("/logger/incidents", headers=headers)).json()
+    assert len(own) == 2 and all("evidence" not in i for i in own)
     assert (await client.get("/logger/incidents?days=0", headers=headers)).status_code == 422
     assert (await client.get("/logger/incidents?days=91", headers=headers)).status_code == 422
 

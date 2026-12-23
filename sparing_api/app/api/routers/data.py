@@ -2,9 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from datetime import datetime
-from typing import List
 from app.core.db import get_db
-from app.api.deps import get_current_user, get_viewer_site_uids
+from app.api.deps import SiteScope, get_site_scope
 from app.models.models import Site, SensorData, SensorDevice
 from app.schemas.data import DataOut, DataPage
 from app.utils.data_history import (
@@ -18,7 +17,7 @@ router = APIRouter()
 @router.get("", response_model=DataPage, response_model_exclude_unset=True)
 async def list_data(
     db: AsyncSession = Depends(get_db),
-    viewer_uids: List[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
     site_uid: str | None = None,
     device_id: int | None = None,
     date_from: datetime | None = None,
@@ -56,20 +55,15 @@ async def list_data(
         site = res.scalar_one_or_none()
         if not site:
             return {"total": 0, "page": page, "per_page": per_page, "items": []}
-        if viewer_uids and site_uid not in viewer_uids:
+        if not scope.allows(site.id):
             return {"total": 0, "page": page, "per_page": per_page, "items": []}
         where.append(SensorData.site_id == site.id)
         timezone_name = site.timezone
         if only or summary:
             limits = await site_limits(db, site.id)
-    elif viewer_uids:
-        # No explicit site chosen: a viewer must still be confined to their sites,
-        # otherwise omitting site_uid would expose every site's data (raw or aggregated).
-        allowed = (await db.execute(select(Site.id).where(Site.uid.in_(viewer_uids)))).scalars().all()
-        allowed = list(allowed)
-        if not allowed:
-            return {"total": 0, "page": page, "per_page": per_page, "items": []}
-        where.append(SensorData.site_id.in_(allowed))
+    else:
+        # No site chosen: still only the sites of this account.
+        where.append(scope.only(SensorData.site_id))
     if device_id:
         where.append(SensorData.device_id == device_id)
     if date_from:
@@ -119,13 +113,12 @@ async def list_data(
     }
 
 @router.get("/last")
-async def last_record(site_uid: str, db: AsyncSession = Depends(get_db), viewer_uids: List[str] = Depends(get_viewer_site_uids)):
+async def last_record(site_uid: str, db: AsyncSession = Depends(get_db), scope: SiteScope = Depends(get_site_scope)):
     res = await db.execute(select(Site).where(Site.uid==site_uid))
     site = res.scalar_one_or_none()
     if not site:
         raise HTTPException(404, "Site not found")
-    if viewer_uids and site_uid not in viewer_uids:
-        raise HTTPException(403, "Forbidden")
+    scope.check(site.id)
     row = (await db.execute(select(SensorData).where(SensorData.site_id==site.id).order_by(SensorData.ts.desc()).limit(1))).scalar_one_or_none()
     if not row:
         return {}

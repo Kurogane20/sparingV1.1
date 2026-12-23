@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_viewer_site_uids, require_roles
+from app.api.deps import SiteScope, get_current_user, get_site_scope, require_roles
 from app.core.db import get_db
 from app.core.logging import logger as applog
 from app.models.models import LoggerStatus, Site, User
@@ -150,30 +150,16 @@ async def ingest_events(request: Request, db: AsyncSession = Depends(get_db)):
     return {"ok": True, "accepted": accepted, "duplicates": duplicates}
 
 
-# ── Web-facing read endpoints (viewer-scoped) ──────────────────────────
-
-
-async def _scoped_site_ids(db: AsyncSession, viewer_uids: list[str]) -> "list[int] | None":
-    """None = no restriction (admin/operator); a list = the viewer's sites only."""
-    if not viewer_uids:
-        return None
-    return list((await db.execute(
-        select(Site.id).where(Site.uid.in_(viewer_uids))
-    )).scalars().all())
+# ── Web-facing read endpoints (the account's own sites) ────────────────
 
 
 @router.get("/status", response_model=list[LoggerStatusOut])
 async def list_logger_status(
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
-    scoped = await _scoped_site_ids(db, viewer_uids)
-    if scoped is not None and not scoped:
-        return []
-    q = select(LoggerStatus, Site).join(Site, Site.id == LoggerStatus.site_id)
-    if scoped is not None:
-        q = q.where(LoggerStatus.site_id.in_(scoped))
+    q = select(LoggerStatus, Site).join(Site, Site.id == LoggerStatus.site_id).where(scope.only(Site.id))
 
     now = datetime.now(timezone.utc)
     out = []
@@ -203,19 +189,13 @@ async def list_logger_events(
     per_page: int = Query(default=50, le=200),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     """Bare list when `page` is absent; {items,total,page,per_page} when given."""
     from app.models.models import LoggerEvent
 
-    scoped = await _scoped_site_ids(db, viewer_uids)
     empty = {"items": [], "total": 0, "page": page, "per_page": per_page} if page else []
-    if scoped is not None and not scoped:
-        return empty
-
-    conds = []
-    if scoped is not None:
-        conds.append(LoggerEvent.site_id.in_(scoped))
+    conds = [scope.only(LoggerEvent.site_id)]
     if site_uid:
         s = (await db.execute(select(Site).where(Site.uid == site_uid))).scalars().first()
         if not s:
@@ -257,18 +237,16 @@ async def list_logger_events(
 async def logger_diagnosis(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     """One row per active site in scope, worst first; content cut per role."""
     from app.utils import logger_diagnosis as rules
     from app.utils.logger_incidents import load_site_inputs
 
-    if user._role == "viewer" and not viewer_uids:
-        return []   # a viewer with no sites sees nothing, not everything
     now = datetime.now(timezone.utc)
     rows = []
     for inp in await load_site_inputs(db, now):
-        if viewer_uids and inp.uid not in viewer_uids:
+        if not scope.allows(inp.site_id):
             continue
         try:
             rows.append(rules.cut_for_role(rules.diagnose(inp, now), user._role))
@@ -285,20 +263,16 @@ async def list_logger_incidents(
     days: int = Query(default=30, ge=1, le=90),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     """Incidents overlapping the last `days` days (open ones always), newest first."""
     from app.models.models import LoggerIncident
     from app.utils.logger_diagnosis import iso, utc
 
-    if user._role == "viewer" and not viewer_uids:
-        return []
     now = datetime.now(timezone.utc)
     q = (select(LoggerIncident, Site).join(Site, Site.id == LoggerIncident.site_id)
          .where(or_(LoggerIncident.ended_at.is_(None), LoggerIncident.ended_at >= now - timedelta(days=days)))
-         .where(Site.is_active == True))
-    if viewer_uids:
-        q = q.where(Site.uid.in_(viewer_uids))
+         .where(Site.is_active == True, scope.only(Site.id)))
     if site_uid:
         q = q.where(Site.uid == site_uid)
     out = []

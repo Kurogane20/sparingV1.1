@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import datetime, timezone
 
 from app.core.db import get_db
-from app.api.deps import require_roles, get_current_user
+from app.api.deps import SiteScope, get_current_user, get_site_scope, require_roles
 from app.models.models import AlertRule, Site
 from app.schemas.alert import AlertRuleCreate, AlertRuleUpdate, AlertRuleOut
 from sqlalchemy import select
@@ -11,11 +11,12 @@ from sqlalchemy import select
 router = APIRouter()
 
 
-async def _get_site_by_uid(uid: str, db: AsyncSession) -> Site:
+async def _get_site_by_uid(uid: str, db: AsyncSession, scope: SiteScope) -> Site:
     result = await db.execute(select(Site).where(Site.uid == uid))
     site = result.scalar_one_or_none()
     if not site:
         raise HTTPException(404, "Site not found")
+    scope.check(site.id)
     return site
 
 
@@ -40,9 +41,9 @@ def _alert_rule_out(rule: AlertRule) -> AlertRuleOut:
 async def list_alert_rules(
     site_uid: str,
     db: AsyncSession = Depends(get_db),
-    _user=Depends(get_current_user),
+    scope: SiteScope = Depends(get_site_scope),
 ):
-    site = await _get_site_by_uid(site_uid, db)
+    site = await _get_site_by_uid(site_uid, db, scope)
     result = await db.execute(
         select(AlertRule).where(AlertRule.site_id == site.id).order_by(AlertRule.field)
     )
@@ -55,8 +56,9 @@ async def create_alert_rule(
     data: AlertRuleCreate,
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
+    scope: SiteScope = Depends(get_site_scope),
 ):
-    site = await _get_site_by_uid(site_uid, db)
+    site = await _get_site_by_uid(site_uid, db, scope)
     now = datetime.now(timezone.utc)
     rule = AlertRule(
         site_id=site.id,
@@ -84,13 +86,13 @@ async def update_alert_rule(
     data: AlertRuleUpdate,
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     result = await db.execute(select(AlertRule).where(AlertRule.id == rule_id))
     rule = result.scalar_one_or_none()
     if not rule:
         raise HTTPException(404, "Rule not found")
-    # Note: rule ownership is enforced at the role level (admin/operator only).
-    # For multi-tenant deployments, add per-site authorization here.
+    scope.check(rule.site_id)
     payload = data.model_dump(exclude_unset=True)
     for k, v in payload.items():
         setattr(rule, k, v)

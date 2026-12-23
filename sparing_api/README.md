@@ -41,7 +41,7 @@ docker compose exec api bash -lc "python seed.py"
 
 **Default users (after seed):**
 - `admin@example.com` / `Admin#123` (admin - full access)
-- `op@example.com` / `Op#12345` (operator - can manage sites/devices)
+- `op@example.com` / `Op#12345` (operator - manages the sites assigned to it; none after seeding)
 - `viewer@example.com` / `Viewer#123` (viewer - read-only, site-scoped)
 
 ## Key Endpoints
@@ -112,7 +112,7 @@ For production deployment:
 
 - **Timezone**: All timestamps stored in UTC; API accepts any timezone offset
 - **Authentication**: JWT-based with access and refresh tokens
-- **Authorization**: Role-based (admin/operator/viewer) with site-scoped permissions
+- **Authorization**: Role-based (admin/operator/viewer). Operators and viewers reach only their assigned sites (`get_site_scope`); every endpoint with site data must use it
 - **Rate Limiting**: In-memory limiter for `/ingest/*` (Redis recommended for multi-instance)
 - **Database**: MySQL 8.0+ with Alembic migrations
 - **Logging**: Structured JSON with request ID correlation
