@@ -5,7 +5,7 @@ import { FIELD_LABELS, joinLabels, localDateISO } from '@/Utils/dashboardStatus.
 import { formatDashboardTimestamp } from '@/Utils/dashboardTimeseries.js';
 import { getSensorUnit } from '@/Utils/helpers';
 
-// Layer 1 of the dashboard sheet, shown to every role: is the site compliant
+// The dashboard's status band, shown to every role: is the site compliant
 // today, how did the month go, how complete is today's data. Every sentence
 // must be backed by the data: it never vouches for a value it could not judge.
 const props = defineProps({
@@ -24,8 +24,8 @@ const props = defineProps({
 defineEmits(['followup']);
 
 const TONES = {
-  deep: { band: 'bg-deep text-[#EAF4F3]', muted: 'text-deep-muted' },
-  breach: { band: 'bg-breach-band text-[#FCEDE6]', muted: 'text-breach-muted' },
+  deep: { band: 'bg-deep bg-band-deep text-[#EAF4F3]', muted: 'text-[#C6E2DD]' },
+  breach: { band: 'bg-breach-band bg-band-breach text-[#FCEDE6]', muted: 'text-breach-muted' },
   idle: { band: 'bg-idle text-white', muted: 'text-[#C9D6D9]' },
 };
 const ICONS = {
@@ -149,12 +149,12 @@ const cellTitle = (cell) => `${dayFormat.format(new Date(`${cell.date}T00:00:00Z
 </script>
 
 <template>
-  <section class="grid grid-cols-2 gap-x-4 gap-y-5 px-5 py-5 md:px-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)] lg:items-end" :class="tone.band" aria-label="Status kepatuhan">
-    <div class="col-span-2 min-w-0 lg:col-span-1">
+  <section class="grid grid-cols-2 gap-x-6 gap-y-5 rounded-xl px-5 py-5 md:px-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)] lg:items-start" :class="tone.band" aria-label="Status kepatuhan">
+    <div class="col-span-2 min-w-0 lg:col-span-1 lg:self-stretch lg:border-r lg:border-white/15 lg:pr-6">
       <p class="text-[12.5px]" :class="tone.muted">{{ siteLabel }}<span v-if="siteLabel && dateLabel"> · </span>{{ dateLabel }}</p>
       <div class="mt-2 flex items-center gap-3" role="status" aria-live="polite">
         <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full text-sm" :class="icon.badge" aria-hidden="true"><i :class="icon.glyph"></i></span>
-        <h2 class="min-w-0 text-[24px] font-extrabold leading-tight tracking-tight [overflow-wrap:anywhere] md:text-[28px] xl:text-[30px]">{{ title }}</h2>
+        <h2 class="min-w-0 text-[22px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] md:text-[26px]">{{ title }}</h2>
       </div>
       <p v-if="detail" class="mt-2 text-[13px]">{{ detail }}</p>
       <button
@@ -167,20 +167,20 @@ const cellTitle = (cell) => `${dayFormat.format(new Date(`${cell.date}T00:00:00Z
 
     <div class="min-w-0">
       <p class="text-[12.5px]" :class="tone.muted">Kepatuhan {{ monthName }}</p>
-      <p class="text-[30px] font-bold leading-none tracking-tight tabular-nums md:text-[40px]">{{ pct(month?.pct) }}</p>
-      <p class="mt-1 text-[12.5px]" :class="tone.muted">{{ monthCount }}</p>
+      <p class="mt-1 text-[28px] font-bold leading-none tracking-tight tabular-nums md:text-[34px]">{{ pct(month?.pct) }}</p>
+      <p class="mt-1.5 text-[12.5px]" :class="tone.muted">{{ monthCount }}</p>
       <p v-if="violationDays.length" class="mt-0.5 text-[12.5px]" :class="tone.muted">Melewati baku mutu: tgl {{ violationText }}</p>
-      <ol v-if="month?.cells?.length" aria-hidden="true" class="mt-2 grid max-w-[220px] grid-cols-[repeat(16,minmax(0,1fr))] gap-0.5">
-        <li v-for="cell in month.cells" :key="cell.date" class="h-[7px] rounded-[1.5px]" :class="CELL_CLASS[cell.status]" :title="cellTitle(cell)"></li>
+      <ol v-if="month?.cells?.length" aria-hidden="true" class="mt-2.5 grid max-w-[240px] grid-cols-[repeat(16,minmax(0,1fr))] gap-[3px]">
+        <li v-for="cell in month.cells" :key="cell.date" class="h-2 rounded-[2px]" :class="CELL_CLASS[cell.status]" :title="cellTitle(cell)"></li>
       </ol>
     </div>
 
     <div class="min-w-0">
       <p class="text-[12.5px]" :class="tone.muted">Kelengkapan hari ini</p>
-      <p class="text-[30px] font-bold leading-none tracking-tight tabular-nums md:text-[40px]">
+      <p class="mt-1 text-[28px] font-bold leading-none tracking-tight tabular-nums md:text-[34px]">
         {{ pct(completenessPct) }} <span v-if="completenessAsOf" class="ml-1 whitespace-nowrap text-xs font-medium tracking-normal" :class="tone.muted">s.d. {{ completenessAsOf }}</span>
       </p>
-      <CompletenessBar v-if="completenessSegments" class="mt-2 max-w-[260px]" :class="tone.muted" :segments="completenessSegments" dark />
+      <CompletenessBar v-if="completenessSegments" class="mt-3 max-w-[280px]" :class="tone.muted" :segments="completenessSegments" dark />
     </div>
   </section>
 </template>

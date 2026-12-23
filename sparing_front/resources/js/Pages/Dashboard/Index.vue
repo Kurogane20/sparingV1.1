@@ -11,7 +11,7 @@
           <span class="tabular-nums">{{ lastUpdatedText }}</span>
           <button
             type="button"
-            class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold text-muted transition-colors hover:bg-[#EEF4F4] disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            class="flex items-center gap-1.5 rounded-lg border border-[#DCE6E6] bg-white px-3 py-1.5 font-semibold text-ink transition-colors hover:border-[#A9C4C5] hover:bg-[#F7FAFA] disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             :disabled="isRefreshing || timeseriesIsRefreshing"
             @click="manualRefresh"
           >
@@ -22,11 +22,10 @@
       </template>
     </PageHeader>
 
-    <SiteStatusChips class="mb-3" :chips="siteChips" :model-value="selectedSiteUid" @update:model-value="selectSite" />
+    <SiteStatusChips class="mb-4" :chips="siteChips" :model-value="selectedSiteUid" @update:model-value="selectSite" />
 
-    <!-- One sheet, three layers: status (everyone), parameters + chart (everyone),
-         devices & data (operator/admin). -->
-    <article class="overflow-hidden rounded-xl border border-[#DCE6E6] bg-white">
+    <!-- Status and parameters + chart for everyone; devices & data for operator/admin. -->
+    <div class="space-y-4">
       <!-- The band speaks only once the site's rules, reading and day are loaded;
            before that it would state a status the data does not support. -->
       <StatusBand
@@ -43,18 +42,18 @@
         :can-followup="canOperate"
         @followup="openFollowup"
       />
-      <div v-else-if="!statsLoaded" class="h-40 animate-pulse bg-deep motion-reduce:animate-none" aria-busy="true" aria-label="Memuat status kepatuhan"></div>
-      <p v-else-if="!currentSite" class="bg-idle px-5 py-6 text-[13px] text-white md:px-6">Belum ada lokasi yang bisa ditampilkan.</p>
+      <div v-else-if="!statsLoaded" class="h-36 animate-pulse rounded-xl bg-deep motion-reduce:animate-none" aria-busy="true" aria-label="Memuat status kepatuhan"></div>
+      <p v-else-if="!currentSite" class="rounded-xl bg-idle px-5 py-6 text-[13px] text-white md:px-6">Belum ada lokasi yang bisa ditampilkan.</p>
       <!-- A failed request must not turn into a false status sentence in the band. -->
-      <p v-else class="bg-idle px-5 py-6 text-[13px] text-white md:px-6" role="status">Status kepatuhan belum bisa dimuat. Muat ulang untuk mencoba lagi.</p>
+      <p v-else class="rounded-xl bg-idle px-5 py-6 text-[13px] text-white md:px-6" role="status">Status kepatuhan belum bisa dimuat. Muat ulang untuk mencoba lagi.</p>
 
       <ParameterStrip :items="parameterItems" :stale="band.state === 'stale'" :model-value="selectedField" chart-id="dashboard-parameter-chart" @update:model-value="selectField" />
 
-      <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,2.2fr)_minmax(16rem,1fr)]">
-        <section id="dashboard-parameter-chart" class="min-w-0 px-4 py-4 md:px-6" aria-label="Grafik parameter">
-          <div class="mb-3 flex flex-col gap-2 xl:flex-row xl:items-start xl:justify-between">
+      <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2.2fr)_minmax(16rem,1fr)]">
+        <section id="dashboard-parameter-chart" class="min-w-0 rounded-xl border border-[#DCE6E6] bg-white px-4 py-4 md:px-5" aria-label="Grafik parameter">
+          <div class="mb-4 flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
             <h3 class="shrink-0 text-[15px] font-bold text-ink">{{ FIELD_LABELS[selectedField] }}</h3>
-            <div class="min-w-0 xl:max-w-[75%]">
+            <div class="min-w-0">
               <PeriodFilter
                 :model-value="timeseriesPreset"
                 :custom-range="monitoringCustomRange"
@@ -77,7 +76,7 @@
         </section>
         <MonitoringEventList
           bare
-          class="border-t border-line lg:border-l lg:border-t-0"
+          class="rounded-xl border border-[#DCE6E6] bg-white"
           :events="monitoringEvents"
           :event-total="monitoringEventTotal"
           :timezone="monitoringTimezone"
@@ -94,7 +93,7 @@
         :timezone="siteTz"
         :now="nowTick"
       >
-        <div v-if="showElectrical" class="rounded-lg border border-[#DCE6E6] bg-white p-4">
+        <div v-if="showElectrical" class="rounded-xl border border-[#DCE6E6] bg-white p-4">
           <h4 class="text-[13px] font-bold text-ink">Parameter kelistrikan</h4>
           <p class="mb-3 text-xs text-muted">Tegangan &amp; arus</p>
           <div class="h-52 md:h-60">
@@ -108,7 +107,10 @@
           </div>
         </div>
 
+        <template #devices>
         <DataTable
+          dense
+          class="h-full"
           title="Status Perangkat Sensor"
           :data="devices"
           :columns="deviceColumns"
@@ -122,13 +124,14 @@
             {{ getRelativeTime(value) }}
           </template>
           <template #cell-actions="{ row }">
-            <button @click="viewDeviceDetail(row)" class="text-primary hover:underline text-xs font-medium">
+            <button @click="viewDeviceDetail(row)" class="rounded-md border border-[#DCE6E6] bg-white px-2.5 py-1 text-xs font-semibold text-ink transition-colors hover:border-[#A9C4C5] hover:bg-[#F7FAFA]">
               Detail
             </button>
           </template>
         </DataTable>
+        </template>
       </OpsPanel>
-    </article>
+    </div>
 
     <AlertFollowupModal
       :open="followupOpen"
@@ -323,7 +326,7 @@ const lastUpdatedText = computed(() => lastMeasurementTimestamp.value
   ? `Diperbarui ${getRelativeTime(lastMeasurementTimestamp.value)}`
   : 'Belum diperbarui');
 
-// pH, TSS and Debit pick the chart; these optional readings join the strip.
+// pH, TSS and Debit pick the chart; these optional readings join the cards.
 const EXTRA_FIELDS = ['cod', 'nh3n', 'temp'];
 
 // Unfitted auxiliary sensors historically report a constant zero, so a field
@@ -337,9 +340,13 @@ function hasAuxiliaryData(field) {
 const extraFields = computed(() => EXTRA_FIELDS.filter(hasAuxiliaryData));
 const showElectrical = computed(() => hasAuxiliaryData('voltage') || hasAuxiliaryData('current'));
 
-const sparkPoints = computed(() => Object.fromEntries(EXTRA_FIELDS.map((field) => [
-  field, auxiliaryChartData.value.slice(-30).map((d) => (d[field] != null ? d[field] : null)),
-])));
+const sparkPoints = computed(() => Object.fromEntries([
+  ...EXTRA_FIELDS.map((field) => [field, auxiliaryChartData.value.map((d) => d[field] ?? null)]),
+  // The charted parameters already have their points in the timeseries snapshot.
+  ...[...MONITORING_FIELDS].map((field) => [
+    field, (timeseriesSnapshot.value?.series?.[field]?.points ?? []).map((point) => point?.value ?? null),
+  ]),
+]));
 
 const loggerStates = computed(() => Object.fromEntries(
   loggerRows.value.filter((row) => row.site_uid).map((row) => [row.site_uid, row.state]),
@@ -375,7 +382,7 @@ const siteLabel = computed(() => (currentSite.value
   ? [currentSite.value.name, currentSite.value.company_name].filter(Boolean).join(' · ')
   : ''));
 const todayLabel = computed(() => {
-  const options = { weekday: 'long', day: 'numeric', month: 'short' };
+  const options = { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' };
   const now = new Date(nowTick.value);
   try {
     return new Intl.DateTimeFormat('id-ID', { ...options, timeZone: siteTz.value }).format(now);
@@ -397,7 +404,7 @@ const parameterItems = computed(() => reportedFields.value.map((field) => ({
   unit: field === 'ph' ? '' : getSensorUnit(field),
   // undefined = not known yet (loading or failed): never "tanpa baku mutu".
   rule: (rulesError.value || !statsLoaded.value) ? undefined : (alertRulesByField.value[field] ?? null),
-  spark: STRIP_FIELDS.includes(field) ? null : sparkPoints.value[field],
+  spark: sparkPoints.value[field],
   // Same per-field quality rule as the status band: a flagged value is not judged.
   flagged: Boolean(latestData.value) && (!latestIsMeasurement.value || fieldFlagged(latestData.value, field)),
   flagNote: latestData.value && !latestIsMeasurement.value ? 'bukan pengukuran' : null,

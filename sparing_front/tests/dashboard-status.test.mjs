@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  STALE_AFTER_MS, bandState, joinLabels, limitPosition, localDateISO, monthCompliance,
+  STALE_AFTER_MS, bandState, isNearLimit, joinLabels, limitPosition, localDateISO, monthCompliance,
 } from '../resources/js/Utils/dashboardStatus.js';
 
 const NOW = Date.parse('2026-10-27T07:05:00Z'); // 14:05 WIB
@@ -180,4 +180,18 @@ test('a row with nothing judgeable is not called "in limits"', () => {
   const flagged = reading({ tss: 999, quality_flag: 'anomaly' }); // legacy whole-row flag
   assert.deepEqual(band({ todayStatus: null, latest: flagged }), { state: 'unverified', judged: [], unjudged: ['ph', 'tss', 'cod'] });
   assert.deepEqual(band({ todayStatus: null, latest: reading({ cod: null }) }), { state: 'unverified', judged: ['ph', 'tss'], unjudged: ['cod'] });
+});
+
+test('near the limit follows the warning thresholds of the rule, never a guess', () => {
+  const tss = { danger_max: 200, warning_max: 160 };
+  assert.equal(isNearLimit(150, tss), false);
+  assert.equal(isNearLimit(170, tss), true);
+  assert.equal(isNearLimit(210, tss), false);              // a breach, not "near"
+  assert.equal(isNearLimit(199, { danger_max: 200 }), false); // no warning threshold set
+  const ph = { danger_min: 6, danger_max: 9, warning_min: 6.5, warning_max: 8.5 };
+  assert.equal(isNearLimit(6.2, ph), true);
+  assert.equal(isNearLimit(7.4, ph), false);
+  assert.equal(isNearLimit(8.8, ph), true);
+  assert.equal(isNearLimit(null, ph), false);
+  assert.equal(isNearLimit(7, null), false);
 });

@@ -213,6 +213,37 @@ test('ParameterStrip ignores inactive limits, does not judge flagged values, and
   assert.equal(html.match(/aria-controls="dashboard-parameter-chart"/g)?.length, 3);
 });
 
+test('the trend line on a card breaks where readings are missing', async () => {
+  const ParameterStrip = await load('ParameterStrip');
+  const html = await render(ParameterStrip, {
+    items: [{ field: 'tss', label: 'TSS', value: 18, unit: 'mg/L', rule: null, spark: [15, 17, null, 19, 18] }],
+  });
+  const path = html.match(/<path d="([^"]+)"/)?.[1] ?? '';
+  // Two separate strokes; a missing reading is not drawn as a drop to zero.
+  assert.equal(path.match(/M/g)?.length, 2);
+  assert.equal(path.match(/L/g)?.length, 2);
+  assert.doesNotMatch(path, /NaN|null/);
+});
+
+test('ParameterStrip marks a reading close to its limit, in colour and in words', async () => {
+  const ParameterStrip = await load('ParameterStrip');
+  const rule = { danger_min: null, danger_max: 200, warning_max: 160, is_active: true };
+  const card = async (item, props = {}) => render(ParameterStrip, {
+    ...props, items: [{ field: 'tss', label: 'TSS', unit: 'mg/L', rule, ...item }],
+  });
+  const near = await card({ value: 170 });
+  assert.match(near, /bg-near/);
+  assert.match(text(near), /, mendekati batas/);
+  assert.doesNotMatch(near, /text-breach/);
+  for (const html of [
+    await card({ value: 90 }), await card({ value: 210 }),
+    await card({ value: 170, flagged: true }), await card({ value: 170 }, { stale: true }),
+  ]) {
+    assert.doesNotMatch(html, /bg-near|to-near/);
+    assert.doesNotMatch(text(html), /mendekati batas/);
+  }
+});
+
 test('OpsPanel shows alarms awaiting follow-up, the logger and its delivery, and sensor health', async () => {
   const OpsPanel = await load('OpsPanel');
   const html = await render(OpsPanel, {

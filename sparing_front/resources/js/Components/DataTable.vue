@@ -2,7 +2,7 @@
   <div class="card overflow-hidden">
 
     <!-- Header -->
-    <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+    <div class="flex items-center justify-between border-b border-slate-100" :class="dense ? 'px-4 py-3' : 'px-5 py-4'">
       <h3 class="card-title">{{ title }}</h3>
       <div class="flex items-center gap-3">
         <slot name="actions"></slot>
@@ -36,7 +36,8 @@
               v-for="col in columns"
               :key="col.key"
               :class="[
-                'px-5 py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider whitespace-nowrap',
+                dense ? 'px-2 py-2.5 first:pl-4 last:pr-4' : 'px-5 py-3',
+                'text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap',
                 col.align === 'right' ? 'text-right' : 'text-left',
                 col.cellClass || '',
               ]"
@@ -55,7 +56,8 @@
               v-for="col in columns"
               :key="col.key"
               :class="[
-                'px-5 py-3.5 text-sm text-slate-700',
+                dense ? 'px-2 py-3 text-[13px] whitespace-nowrap min-[1440px]:whitespace-normal first:pl-4 last:pr-4' : 'px-5 py-3.5 text-sm',
+                'text-slate-700',
                 col.align === 'right' ? 'text-right' : 'text-left',
                 col.cellClass || '',
               ]"
@@ -110,7 +112,7 @@
     </div>
 
     <!-- Simple footer (no pagination) -->
-    <div v-else-if="data && data.length > 0" class="px-5 py-3 border-t border-slate-100">
+    <div v-else-if="!dense && data && data.length > 0" class="px-5 py-3 border-t border-slate-100">
       <span class="text-xs text-slate-400 font-mono">{{ data.length }} data</span>
     </div>
 
@@ -131,6 +133,8 @@ const props = defineProps({
   currentPage: { type: Number,  default: 1 },
   totalItems:  { type: Number,  default: 0 },
   perPage:     { type: Number,  default: 50 },
+  // Narrow cards: tighter cells and no row count underneath.
+  dense:       { type: Boolean, default: false },
 });
 
 defineEmits(['page-change']);

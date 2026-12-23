@@ -6,7 +6,7 @@ const props = defineProps({
   events: { type: Array, default: () => [] },
   eventTotal: { type: Number, default: 0 },
   timezone: { type: String, default: 'Asia/Jakarta' },
-  // Inside the dashboard sheet: no card of its own.
+  // The page supplies the card around it.
   bare: { type: Boolean, default: false },
 });
 const emit = defineEmits(['focus-event']);
@@ -54,12 +54,15 @@ function focusEvent(event) { emit('focus-event', event); }
 </script>
 
 <template>
-  <section :class="bare ? 'min-w-0 max-w-full overflow-hidden' : 'sensor-card min-w-0 max-w-full p-0 motion-reduce:hover:transform-none motion-reduce:transition-none'" aria-label="Event pemantauan">
+  <section :class="bare ? 'min-w-0 max-w-full overflow-hidden flex flex-col' : 'sensor-card min-w-0 max-w-full p-0 motion-reduce:hover:transform-none motion-reduce:transition-none'" aria-label="Event pemantauan">
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
       <h3 class="card-title">Catatan kejadian</h3>
       <p v-if="total > visibleEvents.length" class="text-xs text-slate-600">Menampilkan {{ visibleEvents.length }} dari {{ total }} event</p>
     </div>
-    <p v-if="!visibleEvents.length" class="px-4 py-6 text-center text-sm text-slate-600">{{ hasUnrenderableDetails ? 'Event terdeteksi, tetapi detailnya tidak dapat ditampilkan.' : 'Belum ada event pemantauan pada periode ini.' }}</p>
+    <div v-if="!visibleEvents.length" class="flex flex-1 flex-col items-center justify-center px-4 py-10 text-center text-[13px] text-muted">
+      <i class="far fa-file-lines mb-3 text-4xl text-[#C4D1D3]" aria-hidden="true"></i>
+      <p>{{ hasUnrenderableDetails ? 'Event terdeteksi, tetapi detailnya tidak dapat ditampilkan.' : 'Belum ada event pemantauan pada periode ini.' }}</p>
+    </div>
     <ul v-else class="divide-y divide-slate-100">
       <li v-for="event in visibleEvents" :key="event.id ?? `${event.ts}-${event.type}`">
         <button type="button" class="w-full px-4 py-3 text-left transition-colors hover:bg-teal-50 focus-visible:bg-teal-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-teal-700 motion-reduce:transition-none" @click="focusEvent(event)">

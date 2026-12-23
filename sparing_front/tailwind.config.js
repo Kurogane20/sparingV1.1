@@ -29,6 +29,8 @@ export default {
         line:    '#E3ECEC',
         muted:   '#5A7378',
         ok:      { DEFAULT: '#1F7A4D', bright: '#4FC3A1' },
+        // A reading inside its limit but past the warning threshold.
+        near:    '#E3A21A',
         danger:  '#B03030',
         warning: '#9A6B00',
         success: '#1F7A4D',
@@ -57,6 +59,12 @@ export default {
           '0%':   { opacity: '0' },
           '100%': { opacity: '1' },
         },
+      },
+      backgroundImage: {
+        'sidebar-deep': 'linear-gradient(180deg, #0B2F36 0%, #0A2A31 45%, #06191E 100%)',
+        'nav-active':   'linear-gradient(90deg, #14706F 0%, #1C7F7D 100%)',
+        'band-deep':    'radial-gradient(90% 150% at 100% 0%, #1C7F71 0%, rgba(28,127,113,0) 70%), linear-gradient(100deg, #0B3B3D 0%, #0E4B49 60%, #0F5650 100%)',
+        'band-breach':  'radial-gradient(90% 150% at 100% 0%, #93401F 0%, rgba(147,64,31,0) 70%), linear-gradient(100deg, #5F2213 0%, #7A2E1A 100%)',
       },
       boxShadow: {
         'card':    '0 1px 4px rgba(0,0,0,0.06), 0 4px 16px rgba(0,0,0,0.04)',
