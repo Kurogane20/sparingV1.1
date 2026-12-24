@@ -24,16 +24,15 @@ def _device_data_filter(d: "SensorDevice"):
 
     Primary match is the numeric FK (device_id == d.id), which is reliably set on
     current data. The device_uid (serial_no/name) fallback covers legacy NULL-FK
-    rows but MUST be constrained to the device's own site — device names are not
-    unique across sites, so an unscoped match bleeds the whole fleet's readings
-    into every device's status.
+    rows. Both MUST stay within the device's own site: device names are not unique
+    across sites, so an unscoped match bleeds the whole fleet's readings into every
+    device's status.
     """
     conditions = [SensorData.device_id == d.id]
     uid = d.serial_no or d.name
     if uid:
-        conditions.append(and_(SensorData.site_id == d.site_id,
-                               SensorData.device_uid == uid))
-    return or_(*conditions)
+        conditions.append(SensorData.device_uid == uid)
+    return and_(SensorData.site_id == d.site_id, or_(*conditions))
 
 @router.post("", dependencies=[Depends(require_roles("admin","operator"))])
 async def create_device(data: DeviceCreate, db: AsyncSession = Depends(get_db),

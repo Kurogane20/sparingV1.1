@@ -24,6 +24,8 @@ async def get_current_user(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     payload = decode_jwt(token)
+    if payload.get("type") != "access":
+        raise HTTPException(status_code=401, detail="Invalid token")
     jti = payload.get("jti")
     # blacklist check
     res = await db.execute(select(AuthTokenBlacklist).where(AuthTokenBlacklist.jti == jti))
@@ -36,7 +38,8 @@ async def get_current_user(
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
 
-    user._role = payload.get("role", "viewer")
+    # The account's role, not the token's: a demoted admin loses the rights at once.
+    user._role = user.role
     return user
 
 def require_roles(*roles: str):

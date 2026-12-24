@@ -44,6 +44,10 @@ async def ingest_state(body: IngestStateIn, request: Request, db: AsyncSession =
             # viewers cannot POST
             raise HTTPException(403, "Forbidden")
         scope.check(site.id)
+        if body.device_id is not None:
+            device = await db.get(SensorDevice, body.device_id)
+            if device is None or device.site_id != site.id:
+                raise HTTPException(400, "Invalid device_id")
         _validate_ranges(body)
         # check idempotency
         if idempotency_key:
