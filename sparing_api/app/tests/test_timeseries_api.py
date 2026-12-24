@@ -1113,7 +1113,7 @@ async def test_timeseries_derives_major_gap_from_raw_cadence(client, db_session)
     assert gap["ts"] == "2026-08-01T00:01:00Z"
     assert gap["end_ts"] == "2026-08-01T00:09:00Z"
     assert gap["context"]["interval_seconds"] == 540
-    assert gap["label"] == "Kesenjangan Data Utama"
+    assert gap["label"] == "Data kosong 10 menit"
 
 
 @pytest.mark.anyio
@@ -1796,6 +1796,104 @@ async def test_timeseries_marks_partial_when_one_nonempty_field_has_missing_inte
 
     assert response.status_code == 200
     assert response.json()["meta"]["partial_reasons"] == ["missing_intervals"]
+
+
+async def _timeseries(client, headers, site, **params):
+    response = await client.get("/analytics/timeseries", headers=headers,
+                                params={"site_uid": site.uid, "fields": "ph", **params})
+    assert response.status_code == 200
+    return response.json()
+
+
+@pytest.mark.anyio
+async def test_readings_waiting_for_the_hourly_send_do_not_make_the_chart_incomplete(client, db_session):
+    site = await _site(db_session, "TS-WAITING", timezone_name="UTC")
+    now = datetime.now(timezone.utc)
+    # A healthy logger, slightly slower than 2 minutes, whose newest reading is 50 minutes old.
+    db_session.add_all(SensorData(site_id=site.id, ts=now - timedelta(minutes=50, seconds=120.25 * i), ph=7.0 + i % 3 / 10)
+                       for i in range(720))
+    await db_session.commit()
+    headers, _ = await _headers(client, db_session, email="waiting@example.com")
+
+    meta = (await _timeseries(client, headers, site, preset="24h"))["meta"]
+
+    assert (meta["is_partial"], meta["partial_reasons"], meta["availability_pct"]) == (False, [], 100.0)
+
+
+@pytest.mark.anyio
+async def test_a_doubtful_value_arrived_so_it_is_not_missing(client, db_session):
+    site = await _site(db_session, "TS-DOUBT", timezone_name="UTC")
+    base = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    db_session.add_all(SensorData(
+        site_id=site.id, ts=base + timedelta(minutes=2 * i), ph=7.0 + i % 3 / 10,
+        tss=900.0 if i == 9 else 20.0 + i % 4,
+        **({"quality_flag": "sensor_error", "quality_fields": ",tss,"} if i == 9 else {}),
+    ) for i in range(30))
+    await db_session.commit()
+    headers, _ = await _headers(client, db_session, email="doubt@example.com")
+
+    body = await _timeseries(client, headers, site, fields="ph,tss", date_from=base.isoformat(),
+                             date_to=(base + timedelta(hours=1)).isoformat())
+
+    assert body["statistics"]["tss"]["flagged_count"] == 1
+    assert body["statistics"]["tss"]["availability_pct"] == 96.7
+    assert (body["meta"]["partial_reasons"], body["meta"]["availability_pct"]) == ([], 100.0)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("lost, reasons", [(0, []), (5, ["missing_intervals"])])
+async def test_readings_sent_as_calibration_are_not_missing(client, db_session, lost, reasons):
+    site = await _site(db_session, "TS-CALIB", timezone_name="UTC")
+    base = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    db_session.add_all(SensorData(
+        site_id=site.id, ts=base + timedelta(minutes=2 * i),
+        **({"op_status": -2} if i >= 15 else {"ph": 7.0 + i % 3 / 10}),
+    ) for i in range(30) if not 5 <= i < 5 + lost)
+    await db_session.commit()
+    headers, _ = await _headers(client, db_session, email="calib@example.com")
+
+    body = await _timeseries(client, headers, site, fields="ph", date_from=base.isoformat(),
+                             date_to=(base + timedelta(hours=1)).isoformat())
+
+    assert body["meta"]["partial_reasons"] == reasons
+    assert body["meta"]["availability_pct"] == round((15 - lost) / 30 * 100, 1)
+
+
+@pytest.mark.anyio
+async def test_a_silent_site_is_late_not_full_of_holes(client, db_session):
+    site = await _site(db_session, "TS-SILENT", timezone_name="UTC")
+    now = datetime.now(timezone.utc)
+    db_session.add_all(SensorData(site_id=site.id, ts=now - timedelta(minutes=240 + 2 * i), ph=7.0 + i % 3 / 10)
+                       for i in range(660))
+    await db_session.commit()
+    headers, _ = await _headers(client, db_session, email="silent@example.com")
+
+    meta = (await _timeseries(client, headers, site, preset="24h"))["meta"]
+
+    assert meta["partial_reasons"] == ["stale_tail"]
+    assert 82 <= meta["availability_pct"] <= 84
+
+
+@pytest.mark.anyio
+async def test_a_gap_names_the_logger_that_was_off_even_when_it_began_before_the_period(client, db_session):
+    site = await _site(db_session, "TS-NIGHT", timezone_name="UTC")
+    base = datetime(2026, 12, 23, tzinfo=timezone.utc)
+    back = base + timedelta(hours=7)
+    db_session.add_all([SensorData(site_id=site.id, ts=base - timedelta(minutes=4 + 2 * i), ph=7.0) for i in range(5)]
+                       + [SensorData(site_id=site.id, ts=back + timedelta(minutes=2 * i), ph=7.0) for i in range(30)]
+                       + [LoggerEvent(site_id=site.id, event_uid="night", type="started", ts=back - timedelta(seconds=20),
+                                      received_at=back, severity="info", detail="previous_shutdown_clean=False")])
+    await db_session.commit()
+    headers, _ = await _headers(client, db_session, email="night@example.com")
+
+    events = (await _timeseries(client, headers, site, date_from=base.isoformat(),
+                                date_to=(back + timedelta(hours=1)).isoformat()))["events"]
+
+    gap = next(event for event in events if event["type"] == "data_gap")
+    assert (gap["label"], gap["ts"], gap["severity"]) == (
+        "Data kosong 7 jam 4 menit karena logger mati", "2026-12-22T23:58:00Z", "warning")
+    started = next(event for event in events if event["type"] == "started")
+    assert started["label"] == "Logger hidup lagi setelah mati 7 jam 4 menit"
 
 
 @pytest.mark.anyio

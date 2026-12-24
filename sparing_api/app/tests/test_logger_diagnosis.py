@@ -212,6 +212,39 @@ def test_power_loss_or_crash():
     assert detail == "Logger mati mendadak (listrik padam atau aplikasi crash), menyala lagi 16:37 WIB; data menyusul 0%."
 
 
+def _start(minutes_after_start, last_reading, clean=False):
+    """A logger start whose last reading before it was `last_reading` minutes after START."""
+    return {**_ev("started", minutes_after_start, f"previous_shutdown_clean={clean}"),
+            "last_reading": START + timedelta(minutes=last_reading)}
+
+
+def test_an_outage_in_which_the_logger_also_died_names_both():
+    end = START + timedelta(minutes=622)
+    events = [_ev("net_down", 2), _start(574, 145), _ev("net_up", 621)]
+    cause, detail, used = infer_cause("down", START, end, events, data_expected=312, data_recovered=97)
+    assert cause == "power_or_crash"
+    assert detail == ("Internet putus, lalu logger mati mendadak 2 jam 23 menit kemudian (listrik padam, baterai habis, "
+                      "atau aplikasi crash); menyala lagi 29 Okt 23:36 WIB; data menyusul 31%.")
+    assert [e["type"] for e in used] == ["net_down", "started", "net_up"]
+
+
+def test_internet_and_logger_lost_together_and_several_stops():
+    end = START + timedelta(minutes=622)
+    together = [_ev("net_down", 2), _start(574, 3), _ev("net_up", 600)]
+    assert infer_cause("down", START, end, together)[1].startswith("Internet putus dan logger mati mendadak bersamaan (")
+    # Each stop counts only the time without readings: 145->300 and 400->574.
+    several = [_ev("net_down", 2), _start(300, 145), _start(302, 301), _start(574, 400), _ev("net_up", 600)]
+    cause, detail, _ = infer_cause("down", START, end, several)
+    assert cause == "power_or_crash"
+    assert detail == ("Internet putus dan logger mati mendadak 2 kali, total 5 jam 29 menit (listrik padam, baterai habis, "
+                      "atau aplikasi crash); menyala lagi 29 Okt 23:36 WIB.")
+
+
+def test_a_quick_restart_during_an_internet_outage_is_still_the_internet():
+    events = [_ev("net_down", 1), _start(80, 78), _ev("net_up", 158)]
+    assert infer_cause("down", START, END, events)[:2] == ("internet", "Internet lokasi putus 2 jam 41 menit.")
+
+
 def test_planned_stop():
     cause, detail, _ = infer_cause("down", START, END, [_ev("stopping", -2), _ev("stopped", -1, "service stop")])
     assert cause == "planned"

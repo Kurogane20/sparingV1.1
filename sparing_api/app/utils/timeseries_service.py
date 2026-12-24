@@ -5,7 +5,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import logger
@@ -31,6 +31,8 @@ from app.schemas.timeseries import (
     TimeseriesThreshold,
 )
 from app.utils.anomaly_engine import check_implausible
+from app.utils.delivery import owed_since
+from app.utils.logger_diagnosis import duration_text
 from app.utils.monitoring_config import (
     DEFAULT_CADENCE_SECONDS,
     DEFAULT_MAX_CHART_POINTS,
@@ -61,9 +63,9 @@ from app.utils.still_value import (
 )
 from app.utils.time import as_utc
 from app.utils.timeseries_helpers import (
-    AvailabilitySummary,
     NormalizedReading,
     aggregate_field_points,
+    availability_summary,
     choose_resolution_seconds,
     compute_field_availability,
     compute_field_statistics,
@@ -76,6 +78,7 @@ from app.utils.timeseries_helpers import (
 class _SnapshotInputs:
     sensor_rows: list[object]
     sensor_predecessors: list[object]
+    last_before: datetime | None   # the newest reading before the period, whatever its quality
     alert_rules: list[AlertRule]
     operational_rules: list[OperationalRule]
     sensor_health: list[SensorHealth]
@@ -151,6 +154,9 @@ _STATUS_DETAILS = {
 
 _SEVERITY_SORT = {"critical": 0, "warning": 1, "info": 2}
 _MAJOR_GAP_MIN_MISSING_SLOTS = 3
+_START_SLACK = timedelta(minutes=5)   # a logger notes its start just before or after its first reading
+_LIFECYCLE = frozenset({"started", "stopping", "stopped"})
+_Gap = tuple[datetime, datetime]      # the last reading before a gap and the first one after it
 
 
 async def _load_sensor_predecessors(
@@ -220,6 +226,9 @@ async def _load_snapshot_inputs(
         sensor_columns=sensor_columns,
         date_from=date_from,
     )
+    last_before = as_utc(await db.scalar(
+        select(func.max(SensorData.ts)).where(SensorData.site_id == site_id, SensorData.ts < date_from)
+    ))
     alert_rules = list((await db.scalars(
         select(AlertRule).where(
             AlertRule.site_id == site_id,
@@ -251,6 +260,7 @@ async def _load_snapshot_inputs(
     return _SnapshotInputs(
         sensor_rows=sensor_rows,
         sensor_predecessors=sensor_predecessors,
+        last_before=last_before,
         alert_rules=alert_rules,
         operational_rules=operational_rules,
         sensor_health=sensor_health,
@@ -760,9 +770,31 @@ def _remark_events(site_uid: str, remarks: list[_Remark]) -> list[_EventCandidat
     return events
 
 
+def _gap_text(gap: _Gap) -> str:
+    return duration_text((gap[1] - gap[0]).total_seconds() / 60)
+
+
+def _starts_after_gaps(logger_rows: list[LoggerEvent], gaps: list[_Gap]) -> dict[_Gap, LoggerEvent]:
+    """The start that brought the readings back after each gap in which the logger was off."""
+    found = {}
+    for gap in gaps:
+        last, back = gap
+        near = [(as_utc(row.ts), row) for row in logger_rows if last < as_utc(row.ts) <= back + _START_SLACK]
+        starts = sorted((entry for entry in near if entry[1].type == "started"), key=lambda entry: entry[0])
+        if not starts:
+            continue
+        # The last try before the readings returned, or a start noted just after them.
+        _, start = next((entry for entry in reversed(starts) if entry[0] <= back), starts[0])
+        ran = any(row.type not in _LIFECYCLE and last + _START_SLACK < ts < starts[0][0] for ts, row in near)
+        if not ran:
+            found[gap] = start
+    return found
+
+
 def _logger_events(
-    site_uid: str, logger_rows: list[LoggerEvent]
+    site_uid: str, logger_rows: list[LoggerEvent], starts: dict[_Gap, LoggerEvent] | None = None,
 ) -> list[_EventCandidate]:
+    off_before = {row.event_uid: gap for gap, row in (starts or {}).items()}
     labels = {
         "sensor_fail": "Kegagalan Sensor",
         "sensor_recover": "Sensor Pulih",
@@ -777,6 +809,8 @@ def _logger_events(
 
     def label_and_severity(logger: LoggerEvent) -> tuple[str, str]:
         severity = _normalise_severity(logger.severity)
+        if logger.event_uid in off_before:
+            return f"Logger hidup lagi setelah mati {_gap_text(off_before[logger.event_uid])}", "warning"
         if logger.type == "send_fail":
             # Detail is "gagal kirim: MM", "...: KLHK" or "...: MM+KLHK". A
             # KLHK-only failure doesn't affect this dashboard's data.
@@ -1043,33 +1077,24 @@ def _operational_events(
 
 
 def _major_gap_events(
-    site_uid: str,
-    rows: list[NormalizedReading],
-    cadence_seconds: int,
+    site_uid: str, gaps: list[_Gap], starts: dict[_Gap, LoggerEvent], cadence_seconds: int,
 ) -> list[_EventCandidate]:
-    if cadence_seconds <= 0:
-        return []
     events: list[_EventCandidate] = []
-    for previous, current in zip(rows, rows[1:]):
-        missing_slots = _missing_slots_between(
-            previous.ts, current.ts, cadence_seconds
-        )
-        if missing_slots < _MAJOR_GAP_MIN_MISSING_SLOTS:
-            continue
-        start = previous.ts + timedelta(seconds=cadence_seconds)
-        end = current.ts - timedelta(seconds=cadence_seconds)
+    for gap in gaps:
+        previous, current = gap
+        start = previous + timedelta(seconds=cadence_seconds)
         events.append(
             _EventCandidate(
                 id=_event_id(site_uid, "data_gap", f"cadence-{cadence_seconds}", None, start),
                 ts=start,
-                end_ts=end,
+                end_ts=current - timedelta(seconds=cadence_seconds),
                 type="data_gap",
                 field=None,
                 severity="warning",
                 direction=None,
-                label="Kesenjangan Data Utama",
+                label=f"Data kosong {_gap_text(gap)}" + (" karena logger mati" if gap in starts else ""),
                 context=TimeseriesEventContext(
-                    interval_seconds=missing_slots * cadence_seconds
+                    interval_seconds=_missing_slots_between(previous, current, cadence_seconds) * cadence_seconds
                 ),
             )
         )
@@ -1118,37 +1143,6 @@ def _cap_events(
         ],
         len(uncapped),
         len(uncapped) > MAX_TIMESERIES_EVENTS,
-    )
-
-
-def _overall_availability(
-    rows: list[NormalizedReading],
-    *,
-    date_from: datetime,
-    effective_to: datetime,
-    cadence_seconds: int,
-) -> AvailabilitySummary:
-    if cadence_seconds <= 0 or effective_to <= date_from:
-        return AvailabilitySummary(0, 0, 0, 100.0)
-    expected = math.ceil((effective_to - date_from).total_seconds() / cadence_seconds)
-    delivered_slots = {
-        int((row.ts - date_from).total_seconds() // cadence_seconds)
-        for row in rows
-        if row.op_status is None and date_from <= row.ts < effective_to
-    }
-    delivered_slots = {slot for slot in delivered_slots if 0 <= slot < expected}
-    missing = expected - len(delivered_slots)
-    if not delivered_slots:
-        return AvailabilitySummary(expected, 0, missing, 0.0, leading_missing=expected)
-    first, last = min(delivered_slots), max(delivered_slots)
-    return AvailabilitySummary(
-        expected_slots=expected,
-        delivered_slots=len(delivered_slots),
-        missing_slots=missing,
-        availability_pct=len(delivered_slots) / expected * 100.0,
-        leading_missing=first,
-        internal_missing=max(0, last - first + 1 - len(delivered_slots)),
-        trailing_missing=expected - last - 1,
     )
 
 
@@ -1229,12 +1223,25 @@ async def build_timeseries_response(
         normalized_rows, fields, sensor_errors
     )
     rules_by_field = {rule.field: rule for rule in snapshot.alert_rules}
-    overall = _overall_availability(
-        accepted_measurement_rows,
-        date_from=window.date_from,
-        effective_to=window.effective_to,
-        cadence_seconds=cadence_seconds,
+    stale_after_seconds = config.stale_after_seconds if config else DEFAULT_STALE_AFTER_SECONDS
+    # While a live site is within its hourly sending round, what it read since its
+    # newest arrival is on its way: the period is counted up to that arrival.
+    live = window.date_to >= generated_at - timedelta(seconds=cadence_seconds)
+    delivered_to = window.effective_to
+    if live and normalized_rows and delivered_to - normalized_rows[-1].ts <= timedelta(seconds=stale_after_seconds):
+        delivered_to = min(delivered_to, normalized_rows[-1].ts + timedelta(seconds=cadence_seconds))
+    overall = availability_summary(
+        [row.ts for row in accepted_measurement_rows if row.op_status is None and row.ts < delivered_to],
+        window.date_from, delivered_to, cadence_seconds, snapshot.last_before,
     )
+    times = [row.ts for row in normalized_rows]
+    if times and snapshot.last_before is not None:
+        times.insert(0, snapshot.last_before)
+    gaps = [
+        (previous, current) for previous, current in zip(times, times[1:])
+        if cadence_seconds > 0 and _is_major_gap(previous, current, cadence_seconds)
+    ]
+    starts = _starts_after_gaps(snapshot.logger_events, gaps)
 
     series: dict[str, TimeseriesSeries] = {}
     statistics: dict[str, FieldStatistics] = {}
@@ -1269,7 +1276,7 @@ async def build_timeseries_response(
         ),
         *_row_events(site.uid, normalized_rows),
         *_remark_events(site.uid, remarks),
-        *_logger_events(site.uid, snapshot.logger_events),
+        *_logger_events(site.uid, snapshot.logger_events, starts),
     ]
     (
         operational_events,
@@ -1290,11 +1297,10 @@ async def build_timeseries_response(
         current_flow_state = "no_flow"
         current_event_reasons["debit"] = "no_flow_active"
     event_candidates.extend(
-        _major_gap_events(site.uid, normalized_rows, cadence_seconds)
+        _major_gap_events(site.uid, gaps, starts, cadence_seconds)
     )
     events, event_total, events_truncated = _cap_events(event_candidates)
 
-    field_availability: dict[str, AvailabilitySummary] = {}
     for field in fields:
         samples = field_samples[field]
         raw_stats = compute_field_statistics(
@@ -1311,17 +1317,14 @@ async def build_timeseries_response(
             window.date_to,
             cadence_seconds,
             sensor_error_timestamps=sensor_errors[field],
-            effective_to=window.effective_to,
+            effective_to=delivered_to,
+            previous=snapshot.last_before,
         )
-        field_availability[field] = availability
         current_ts, current, current_quality = _current_field_observation(
             normalized_rows,
             field,
             sensor_errors[field],
             hard_invalid[field],
-        )
-        stale_after_seconds = (
-            config.stale_after_seconds if config else DEFAULT_STALE_AFTER_SECONDS
         )
         is_stale = (
             current_ts is not None
@@ -1395,15 +1398,20 @@ async def build_timeseries_response(
 
     partial_reasons: list[str] = []
     if has_usable_data:
-        if overall.missing_slots or any(
-            field_samples[field]
-            and field_availability[field].missing_slots
-            for field in fields
-        ):
+        # What a live site has not sent since its newest reading is late (stale_tail), not lost.
+        owed = owed_since(normalized_rows[-1].ts, window.date_from, delivered_to, cadence_seconds) if live else 0
+
+        def lost(field: str) -> bool:
+            # A doubtful value and a calibration marker did arrive: they lower the
+            # field's availability but are not missing.
+            arrived = [row for row in normalized_rows if row.ts < delivered_to
+                       and (row.op_status is not None or row.values.get(field) is not None)]
+            return any(row.op_status is None for row in arrived) and availability_summary(
+                [row.ts for row in arrived], window.date_from, delivered_to, cadence_seconds, snapshot.last_before,
+            ).missing_slots > owed
+
+        if any(lost(field) for field in fields):
             partial_reasons.append("missing_intervals")
-        stale_after_seconds = (
-            config.stale_after_seconds if config else DEFAULT_STALE_AFTER_SECONDS
-        )
         if any(
             field_samples[field]
             and window.effective_to - field_samples[field][-1][0].ts

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import get_db
 from app.api.deps import SiteScope, get_site_scope
 from app.models.models import Site, SensorData, AlertRule
+from app.utils.delivery import Delivery, load_deliveries
 from app.utils.local_day import local_date_expr, local_midnight_utc, site_utc_offset
 from app.utils.quality import field_quality_ok
 
@@ -22,9 +23,7 @@ READINGS_PER_SITE_PER_HOUR = 30  # devices deliver hourly bursts of ~30 readings
 
 
 def expected_readings(since: datetime, now: datetime, max_hours: float) -> int:
-    """Readings one site should have delivered between `since` and `now`
-    (capped at `max_hours`) — the completeness target. Shared with the
-    command-center overview so both screens report the same percentage."""
+    """Readings one site makes between `since` and `now` (capped at `max_hours`)."""
     elapsed_hours = min(max_hours, max(0.0, (now - since).total_seconds() / 3600))
     return round(READINGS_PER_SITE_PER_HOUR * elapsed_hours)
 
@@ -48,35 +47,27 @@ async def completeness(
 ):
     now = datetime.now(timezone.utc)
     # `date_from` (e.g. today 00:00 WIB in UTC) starts the window at a fixed
-    # instant instead of a rolling `now - hours`; the target covers only the time
-    # elapsed since then, so "today" reads 100% when every reading so far arrived.
+    # instant instead of a rolling `now - hours`. Readings that wait for the next
+    # hourly send are not due yet, so a healthy site reads 100% at any minute.
     if date_from is not None:
         since = date_from if date_from.tzinfo else date_from.replace(tzinfo=timezone.utc)
     else:
         since = now - timedelta(hours=hours)
     sites = await _scoped_sites(db, scope, site_uid)
     site_ids = [s.id for s in sites]
-    actual = 0
-    if site_ids:
-        # Count only real measurements: operational-status rows (calibration/
-        # stopped/malfunction) are transmitted markers, not readings, and must
-        # not inflate completeness. Anomaly-flagged rows ARE delivered data and
-        # still count. (Duplicate suppression is handled structurally by the
-        # unique (site_id, ts) constraint — see roadmap #1.)
-        actual = (await db.execute(
-            select(func.count(SensorData.id)).where(
-                SensorData.site_id.in_(site_ids),
-                SensorData.op_status.is_(None),
-                SensorData.ts >= since,
-            )
-        )).scalar_one()
-    expected = len(site_ids) * expected_readings(since, now, max_hours=hours)
-    pct = 0.0 if expected == 0 else min(100.0, round(actual * 100.0 / expected, 1))
+    # Operational-status rows (calibration/stopped/malfunction) are transmitted
+    # markers, not readings: they must not inflate completeness, but they are not
+    # missing either. Anomaly-flagged rows ARE delivered data and still count.
+    total = sum((await load_deliveries(db, site_ids, since, now)).values(), Delivery())
     return {
-        "actual": actual,
-        "expected": expected,  # due by `as_of` — the percentage's target
+        "actual": total.received,
+        "expected": total.due,     # should have arrived by `as_of` — the percentage's target
+        "missing": total.missing,  # a later reading arrived, these did not
+        "late": total.late,        # the site has been silent for longer than a sending round
+        "waiting": total.waiting,  # in the logger until the next hourly send
+        "marked": total.marked,    # sent as calibration/stopped/malfunction instead of a reading
         "expected_total": len(site_ids) * READINGS_PER_SITE_PER_HOUR * hours,  # whole window
-        "pct": pct,
+        "pct": total.pct if site_ids else 0.0,   # None: nothing is due yet
         "hours": hours,
         "as_of": now.isoformat(),
     }

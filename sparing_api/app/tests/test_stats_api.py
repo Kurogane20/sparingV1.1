@@ -32,8 +32,8 @@ async def test_completeness_counts_window(client, db_session):
     headers = await _auth_headers(client, db_session)
     site = await _make_site(db_session)
     now = datetime.now(timezone.utc)
-    for i in range(45):  # 45 rows inside the last 24h
-        db_session.add(_row(site.id, now - timedelta(minutes=5 * i), ph=7.0))
+    for i in range(45):  # 45 rows inside the last 24h, every other one missing
+        db_session.add(_row(site.id, now - timedelta(minutes=4 * i + 1), ph=7.0))
     db_session.add(_row(site.id, now - timedelta(hours=30), ph=7.0))  # outside window
     await db_session.commit()
 
@@ -41,8 +41,10 @@ async def test_completeness_counts_window(client, db_session):
     assert res.status_code == 200
     body = res.json()
     assert body["actual"] == 45
-    assert body["expected"] == 1 * 30 * 24  # sites * 30/hour * hours
-    assert body["pct"] == round(45 * 100.0 / 720, 1)
+    assert abs(body["expected"] - 30 * 24) <= 1  # 30 an hour, whatever arrived
+    assert body["missing"] == body["expected"] - 45
+    assert (body["late"], body["waiting"]) == (0, 0)
+    assert body["pct"] == round(45 * 100.0 / body["expected"], 1)
 
 
 @pytest.mark.anyio
@@ -62,6 +64,8 @@ async def test_completeness_excludes_op_status_rows(client, db_session):
     res = await client.get("/stats/completeness", params={"hours": 24}, headers=headers)
     body = res.json()
     assert body["actual"] == 2   # real + anomaly; the two op_status rows excluded
+    assert body["marked"] == 2   # they did arrive, so they are not missing either
+    assert body["expected"] == body["actual"] + body["marked"] + body["missing"] + body["late"]
 
 
 @pytest.mark.anyio
@@ -183,7 +187,7 @@ async def test_completeness_scoped_to_one_site(client, db_session):
                            headers=headers)
     body = res.json()
     assert body["actual"] == 10                 # only site A's rows
-    assert body["expected"] == 1 * 30 * 24       # ONE site, not two
+    assert abs(body["expected"] - 30 * 24) <= 1  # ONE site, not two
 
 
 @pytest.mark.anyio
@@ -231,8 +235,10 @@ async def test_completeness_window_starts_at_date_from(client, db_session):
                            params={"hours": 24, "date_from": cutoff.isoformat()}, headers=headers)
     body = res.json()
     assert body["actual"] == 3                # only rows at/after date_from
-    assert body["expected"] == 1 * 30 * 3     # 3 h elapsed since date_from
-    assert body["pct"] == round(3 * 100.0 / 90, 1)
+    # 3 h elapsed since date_from; the last half hour is waiting for the hourly send.
+    assert abs(body["expected"] - 30 * 2.5) <= 1
+    assert body["waiting"] in (14, 15)
+    assert body["pct"] == round(3 * 100.0 / body["expected"], 1)
     # The full-window target and the moment of calculation, for the day-progress bar.
     assert body["expected_total"] == 1 * 30 * 24
     assert datetime.fromisoformat(body["as_of"]) >= now
@@ -245,6 +251,23 @@ def test_expected_readings_follow_elapsed_time():
     assert expected_readings(now - timedelta(hours=10), now, max_hours=24) == 300
     assert expected_readings(now - timedelta(hours=30), now, max_hours=24) == 720
     assert expected_readings(now + timedelta(minutes=5), now, max_hours=24) == 0
+
+
+@pytest.mark.anyio
+async def test_completeness_does_not_call_the_next_hourly_send_missing(client, db_session):
+    headers = await _auth_headers(client, db_session)
+    site = await _make_site(db_session)
+    now = datetime.now(timezone.utc)
+    for i in range(60):   # two hours of readings, the newest 46 minutes old
+        db_session.add(_row(site.id, now - timedelta(minutes=46 + 2 * i), ph=7.0))
+    await db_session.commit()
+
+    body = (await client.get("/stats/completeness", headers=headers, params={
+        "hours": 24, "date_from": (now - timedelta(minutes=165)).isoformat()})).json()
+
+    assert (body["actual"], body["expected"], body["missing"], body["late"]) == (60, 60, 0, 0)
+    assert body["waiting"] in (22, 23)
+    assert body["pct"] == 100.0
 
 
 @pytest.mark.anyio

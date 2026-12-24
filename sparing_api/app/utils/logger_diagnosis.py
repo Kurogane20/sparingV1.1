@@ -29,6 +29,7 @@ CONCURRENT_SITES = 3                        # silent together (this one included
 CONCURRENT_WINDOW = timedelta(minutes=10)
 EVIDENCE_SLACK = timedelta(minutes=15)
 FUTURE_SKEW = timedelta(minutes=10)
+SAME_MOMENT = timedelta(minutes=5)          # internet and logger lost this close together went off as one
 
 UNCLEAN_START = "previous_shutdown_clean=false"   # compared lower-cased: the Pi sends "False"
 CODE_ORDER = ("down", "rejected", "rejected_partial", "no_telemetry", "send_fail_mm",
@@ -149,12 +150,12 @@ def _finding(code: str, severity: str, title: str, action: str | None, tech: str
             "since": iso(since), "title": title, "action": action, "tech": tech}
 
 
-def _is_unclean_start(event: dict) -> bool:
+def is_unclean_start(event: dict) -> bool:
     return event["type"] == "started" and UNCLEAN_START in (event.get("detail") or "").lower()
 
 
 def _unclean_starts(events: list, since: datetime, until: datetime | None = None) -> list:
-    return [e for e in events if _is_unclean_start(e) and utc(e["ts"]) >= since
+    return [e for e in events if is_unclean_start(e) and utc(e["ts"]) >= since
             and (until is None or utc(e["ts"]) <= until)]
 
 
@@ -421,6 +422,31 @@ def _used(events: list) -> list:
             for e in events]
 
 
+def _died_in_outage(net_down: list, up: dict, crashes: list, tz: str, end: datetime) -> tuple[str, list] | None:
+    """(words, evidence) when the logger itself also went off while the internet was
+    down. A dead logger reports nothing, so its unclean start gives it away, and the
+    readings missing before that start (`last_reading`) say for how long. A quick
+    restart leaves no hole and does not count."""
+    stops = [e for e in crashes if e.get("last_reading") and utc(e["ts"]) - utc(e["last_reading"]) >= DOWN_AFTER]
+    if not stops:
+        return None
+    first_death = utc(stops[0]["last_reading"])
+    drops = [e for e in net_down if utc(e["ts"]) <= first_death + SAME_MOMENT]
+    if not drops:
+        return None
+    why = "(listrik padam, baterai habis, atau aplikasi crash)"
+    back = f"menyala lagi {local_text(stops[-1]['ts'], tz, end)}"
+    after = first_death - utc(drops[-1]["ts"])
+    if len(stops) > 1:
+        off = sum((utc(e["ts"]) - utc(e["last_reading"])).total_seconds() for e in stops) / 60
+        what = f"Internet putus dan logger mati mendadak {len(stops)} kali, total {duration_text(off)}"
+    elif after <= SAME_MOMENT:
+        what = "Internet putus dan logger mati mendadak bersamaan"
+    else:
+        what = f"Internet putus, lalu logger mati mendadak {duration_text(after.total_seconds() / 60)} kemudian"
+    return f"{what} {why}; {back}", _used([drops[-1], *stops, up])
+
+
 def infer_cause(kind: str, started_at: datetime, ended_at: datetime, events: list, *,
                 tz: str = "Asia/Jakarta", data_expected: int | None = None,
                 data_recovered: int | None = None, concurrent: int = 1,
@@ -451,11 +477,15 @@ def infer_cause(kind: str, started_at: datetime, ended_at: datetime, events: lis
     # The reconnect and the restart that end an outage happen after it began.
     net_up = [e for e in ev if e["type"] == "net_up" and net_down
               and utc(e["ts"]) >= max(start, utc(net_down[0]["ts"]))]
+    crashes = [e for e in ev if is_unclean_start(e) and utc(e["ts"]) >= start]
     if net_down and net_up:
+        died = _died_in_outage(net_down, net_up[-1], crashes, tz, end)
+        if died:
+            text, used = died
+            return "power_or_crash", f"{text}{caught_up}.", used
         up = net_up[-1]
         down = [e for e in net_down if utc(e["ts"]) <= utc(up["ts"])][-1]   # the drop this reconnect ended
         return ("internet", f"Internet lokasi putus {duration_text(minutes)}{caught_up}.", _used([down, up]))
-    crashes = [e for e in ev if _is_unclean_start(e) and utc(e["ts"]) >= start]
     if crashes:
         back = local_text(crashes[-1]["ts"], tz, end)
         return ("power_or_crash",

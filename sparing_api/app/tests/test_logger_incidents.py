@@ -186,6 +186,34 @@ async def test_refused_data_then_partly_refused(db_session):
 
 
 @pytest.mark.anyio
+async def test_a_logger_that_died_during_an_internet_outage_is_named_once_its_backlog_arrives(db_session):
+    """A power cut at night: the internet drops, the logger dies two hours later and starts again in the morning."""
+    site = await _site(db_session, "L-NIGHT")
+    fell_silent = NOW - timedelta(hours=10)
+    await _status(db_session, site, minutes_ago=600)
+    await sync_incidents(db_session, NOW)
+    await _event(db_session, site, "net_down", fell_silent + timedelta(minutes=1))
+    await _event(db_session, site, "started", NOW - timedelta(minutes=50), "previous_shutdown_clean=False")
+    await _event(db_session, site, "net_up", NOW - timedelta(minutes=2))
+    await close_open_incident(db_session, site.id, "down", NOW)
+
+    for i in range(60):     # recorded for two hours without internet, sent afterwards
+        db_session.add(SensorData(site_id=site.id, ts=fell_silent + timedelta(minutes=2 * i + 1), ph=7.0))
+    for i in range(25):     # and again since the start
+        db_session.add(SensorData(site_id=site.id, ts=NOW - timedelta(minutes=49 - 2 * i), ph=7.0))
+    await db_session.commit()
+    await recompute_causes(db_session, NOW + timedelta(minutes=4))
+
+    inc = (await _incidents(db_session))[0]
+    await db_session.refresh(inc)
+    assert inc.cause == "power_or_crash"
+    assert inc.cause_detail.startswith("Internet putus, lalu logger mati mendadak 1 jam 58 menit kemudian (")
+    assert inc.cause_detail.endswith("menyala lagi 09:10 WIB; data menyusul 28%.")
+    alert = (await _alerts(db_session))[0]
+    assert alert.followup_note == "Pulih otomatis: " + inc.cause_detail
+
+
+@pytest.mark.anyio
 async def test_a_cause_is_worked_out_again_when_events_arrive_late(db_session):
     site = await _site(db_session, "L-LATE")
     await _status(db_session, site, minutes_ago=60)
