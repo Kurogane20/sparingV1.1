@@ -40,6 +40,23 @@ export function fieldFlagged(row, field) {
   return row.quality_fields.split(',').includes(field);
 }
 
+// Mirrors PLAUSIBLE_RANGES in app/utils/anomaly_engine.py.
+const PLAUSIBLE = { ph: [2, 12], tss: [0, 2000], cod: [0, 3000], nh3n: [0, 200], temp: [0, 50], debit: [0, 1000] };
+
+/**
+ * Why the server marked this value as an error: 'implausible', 'still' (it did
+ * not change for too long), 'no_flow' (a debit of 0, marked until December 2026)
+ * or '' when the row does not tell, as with several marked parameters.
+ */
+export function errorCause(row, field) {
+  if (row?.quality_flag !== 'sensor_error' || row.quality_fields !== `,${field},`) return '';
+  const value = finite(row[field]);
+  if (value === null) return '';
+  const [min, max] = PLAUSIBLE[field] ?? [-Infinity, Infinity];
+  if (value < min || value > max) return 'implausible';
+  return field === 'debit' && value === 0 ? 'no_flow' : 'still';
+}
+
 export function isOutsideLimit(value, rule) {
   const reading = finite(value);
   if (reading === null || !rule) return false;

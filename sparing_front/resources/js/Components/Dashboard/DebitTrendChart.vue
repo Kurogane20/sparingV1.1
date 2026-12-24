@@ -6,6 +6,7 @@ import ChartSummary from './ChartSummary.vue';
 import {
   buildApexSeries,
   eventLegendItems,
+  eventMarkerTime,
   formatDashboardTimestamp,
   formatDecimal,
   formatMeasurement,
@@ -116,9 +117,10 @@ const flowStateText = computed(() => {
   const labels = {
     flowing: 'Aliran normal',
     low_flow: 'Aliran rendah',
-    no_flow: 'Aliran terhenti',
+    no_flow: 'Tidak ada aliran',
     no_data: 'Tidak ada data aliran',
-    sensor_error: 'Kesalahan sensor aliran',
+    sensor_error: 'Nilai Debit diragukan',
+    still_value: 'Nilai Debit tidak berubah',
   };
   const explicit = labels[summary.value?.flow_state];
   if (explicit) return explicit;
@@ -153,7 +155,7 @@ function isFlowEvent(event) {
   const type = typeof event.type === 'string' ? event.type.toLowerCase() : '';
   const field = typeof event.field === 'string' ? event.field.toLowerCase() : '';
   if (isGlobalEvent(event)) return false;
-  return field === 'debit' && ['threshold_warning', 'threshold_danger', 'threshold', 'rapid_change', 'sensor_anomaly', 'sensor_error', 'sensor_fail', 'sensor_recover', 'flow_drop', 'no_flow', 'flow_restored', 'low_flow_tss_check'].includes(type);
+  return field === 'debit' && ['threshold_warning', 'threshold_danger', 'threshold', 'rapid_change', 'sensor_anomaly', 'sensor_error', 'still_value', 'sensor_fail', 'sensor_recover', 'flow_drop', 'no_flow', 'flow_restored', 'low_flow_tss_check'].includes(type);
 }
 
 function isGlobalEvent(event) {
@@ -176,7 +178,7 @@ const SEVERITY_FILL = { critical: '#B03030', warning: '#9A6B00' };
 
 const pointEventAnnotations = computed(() => allEvents.value.flatMap((event) => {
   if (!isFlowEvent(event)) return [];
-  const x = timestampValue(event?.ts);
+  const x = timestampValue(eventMarkerTime(event, safeSnapshot.value?.meta));
   const y = eventValue(event);
   if (x === null || y === null) return [];
   const type = typeof event?.type === 'string' ? event.type.toLowerCase() : '';
@@ -267,7 +269,8 @@ function displayStatus(point) {
 }
 
 function displayQuality(point) {
-  return point?.quality_label ?? point?.quality ?? summary.value?.current_quality ?? 'Tidak Tersedia';
+  const quality = point?.quality_label ?? point?.quality ?? summary.value?.current_quality ?? 'Tidak Tersedia';
+  return { valid: 'Baik', sensor_error: 'Diragukan', check_required: 'Diragukan' }[quality] ?? quality;
 }
 
 function bucketDetails(point) {

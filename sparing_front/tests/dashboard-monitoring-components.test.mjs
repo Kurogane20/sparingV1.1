@@ -255,7 +255,7 @@ function monitoringSnapshot() {
     statistics: {
       ph: { current: 7.2, current_ts: '2026-08-25T00:55:00Z', status: 'normal', status_label: 'Normal', availability_pct: 100 },
       tss: { current: 19.5, current_ts: '2026-08-25T00:55:00Z', status: 'warning', status_label: 'Peringatan', availability_pct: 100 },
-      debit: { current: 0, current_ts: '2026-08-25T00:55:00Z', status: 'no_flow', status_label: 'Aliran Terhenti', availability_pct: 100 },
+      debit: { current: 0, current_ts: '2026-08-25T00:55:00Z', status: 'no_flow', status_label: 'Tidak Ada Aliran', availability_pct: 100 },
     }, thresholds: { ph: {}, tss: {}, debit: {} }, events: [{ id: 'event-1', ts: '2026-08-25T00:55:00Z', field: 'debit', type: 'no_flow', label: 'Debit rendah' }], event_total: 1,
   };
 }
@@ -323,14 +323,14 @@ test('ChartSummary preserves zero precision, masks absent values, and uses backe
   assert.match(html, /—/);
   assert.match(html, /Periksa aliran/);
   assert.match(html, /Debit rendah/);
-  assert.match(html, /Aliran terhenti/);
+  assert.match(html, /Tidak ada aliran/);
   assert.match(html, /Ketersediaan 0%/);
   assert.match(html, /font-mono/);
 });
 
 test('ChartSummary has distinct explicit fallbacks for no-flow, no-data, sensor-error, critical, warning and normal', async () => {
   const cases = [
-    ['no_flow', 'Aliran Terhenti'], ['no_data', 'Tidak Ada Data'], ['sensor_error', 'Kesalahan Sensor'],
+    ['no_flow', 'Tidak Ada Aliran'], ['no_data', 'Tidak Ada Data'], ['sensor_error', 'Kesalahan Sensor'],
     ['critical', 'Kritis'], ['warning', 'Peringatan'], ['normal', 'Normal'],
   ];
   for (const [status, label] of cases) {
@@ -354,7 +354,7 @@ test('DebitTrendChart keeps zero flow, unavailable data, and sensor error as sep
   });
   assert.match(zero, /0,00 L\/min/);
   assert.match(zero, /No Flow/);
-  assert.match(zero, /Aliran terhenti/);
+  assert.match(zero, /Tidak ada aliran/);
 
   const missing = await render(DebitTrendChart, {
     snapshot: { ...base, statistics: { debit: { current: null, current_ts: null, status: 'no_data', status_label: 'No Data', flow_state: 'no_data' } } },
@@ -377,9 +377,9 @@ test('DebitTrendChart gives explicit flow state precedence and truthful status-o
   };
   const cases = [
     [{ current: 2, status: 'no_flow', status_label: 'No Flow', flow_state: 'flowing' }, 'Aliran normal'],
-    [{ current: 0, status: 'no_flow', status_label: 'No Flow' }, 'Aliran terhenti'],
+    [{ current: 0, status: 'no_flow', status_label: 'No Flow' }, 'Tidak ada aliran'],
     [{ current: 1, status: 'warning', status_label: 'Peringatan', status_reason: 'low_flow_detected' }, 'Aliran rendah'],
-    [{ current: null, status: 'sensor_error', status_label: 'Sensor Error' }, 'Kesalahan sensor aliran'],
+    [{ current: null, status: 'sensor_error', status_label: 'Sensor Error' }, 'Nilai Debit diragukan'],
     [{ current: null, status: 'no_data', status_label: 'No Data' }, 'Tidak ada data aliran'],
     [{ current: 0, status: 'normal', status_label: 'Normal' }, 'Pembacaan debit 0,00 L/min terdeteksi; status aliran belum dikonfigurasi'],
     [{ current: 2, status: 'normal', status_label: 'Normal' }, 'Aliran terdeteksi; status aliran belum dikonfigurasi'],
@@ -539,7 +539,7 @@ test('keyboard accessibility mutation: monitoring actions expose local focus rin
   assert.match(events, /<button[^>]*class="[^\"]*focus-visible:outline[^\"]*focus-visible:outline-2[^\"]*focus-visible:outline-offset-\[-2px\]/);
   assert.match(siteChips, /<button[^>]*class="[^\"]*focus-visible:outline[^\"]*focus-visible:outline-2[^\"]*focus-visible:outline-offset-2/);
   assert.match(debit, /role="group" aria-label="Pilihan skala grafik debit"/);
-  assert.match(debit, /Status aliran: Aliran terhenti/);
+  assert.match(debit, /Status aliran: Tidak ada aliran/);
 });
 
 test('local motion-reduce mutation: monitoring cards and loading skeletons opt out of their own hover and animation effects', async () => {
@@ -653,7 +653,7 @@ test('SiteStatusChips emits the clicked site and ignores the active one', async 
 
 test('ChartSummary translates API reason codes and never shows a raw code', async () => {
   const cases = [
-    [{ status: 'sensor_error', status_reason: 'explicit_sensor_error' }, /Logger melaporkan sensor error\./],
+    [{ status: 'sensor_error', status_reason: 'explicit_sensor_error' }, /Nilai ini diragukan\. Rinciannya ada di catatan kejadian\./],
     [{ status: 'warning', status_reason: 'low_flow_detected' }, /Debit rendah terdeteksi\./],
     [{ status: 'critical', status_reason: 'some_future_code' }, /Nilai melewati batas bahaya\./],
   ];
@@ -729,6 +729,44 @@ test('MonitoringEventList names parameters, formats values in Indonesian and hid
   assert.doesNotMatch(html, /Parameter: debit/);
   assert.match(html, /Nilai: 0,02/);
   assert.doesNotMatch(html, /Interval: 0/);
+});
+
+
+test('MonitoringEventList lets a sentence that says everything stand alone', async () => {
+  const html = await render(MonitoringEventList, {
+    events: [
+      { id: 'a', ts: '2026-12-22T17:15:00Z', end_ts: '2026-12-23T09:31:00Z', type: 'still_value', field: 'ph', severity: 'warning', label: 'Nilai pH tidak berubah selama 16 jam 16 menit (tetap 7,86)', context: { current: 7.86 } },
+      { id: 'b', ts: '2026-12-23T20:00:00Z', end_ts: '2026-12-24T02:00:00Z', type: 'no_flow', field: 'debit', severity: 'info', label: 'Tidak ada aliran selama 6 jam', context: { current: 0 } },
+    ],
+    eventTotal: 2,
+    timezone: 'Asia/Jakarta',
+  });
+  assert.match(html, /Nilai pH tidak berubah selama 16 jam 16 menit \(tetap 7,86\)/);
+  assert.doesNotMatch(html, /Parameter:|Nilai: /);
+  // 00:15 to 16:31 on one local day; 03:00 to 09:00 likewise.
+  assert.match(html, /23 Des 2026 • 00:15(?:<[^>]+>|<!--.*?-->)* – 16:31/);
+
+  const overnight = await render(MonitoringEventList, {
+    events: [{ id: 'c', ts: '2026-12-22T10:00:00Z', end_ts: '2026-12-23T09:31:00Z', type: 'no_flow', field: 'debit', severity: 'info', label: 'Tidak ada aliran selama 23 jam 31 menit', context: {} }],
+    eventTotal: 1,
+    timezone: 'Asia/Jakarta',
+  });
+  assert.match(overnight, /22 Des 2026 • 17:00(?:<[^>]+>|<!--.*?-->)* – 23 Des 2026 • 16:31/);
+});
+
+
+test('MonitoringEventList puts what is still going on above what began later', async () => {
+  const html = await render(MonitoringEventList, {
+    events: [
+      { id: 'a', ts: '2026-12-23T00:05:00Z', end_ts: '2026-12-24T01:25:00Z', type: 'no_flow', field: 'debit', severity: 'info', label: 'Tidak ada aliran selama 1 hari 1 jam', context: {} },
+      { id: 'b', ts: '2026-12-24T00:25:00Z', end_ts: null, type: 'send_fail', severity: 'warning', label: 'Gagal Kirim ke Server', context: {} },
+      { id: 'c', ts: '2026-12-24T00:32:00Z', end_ts: null, type: 'net_up', severity: 'info', label: 'Internet Tersambung', context: {} },
+    ],
+    eventTotal: 3,
+    timezone: 'Asia/Makassar',
+  });
+  const at = (label) => html.indexOf(label);
+  assert.ok(at('Tidak ada aliran') < at('Internet Tersambung') && at('Internet Tersambung') < at('Gagal Kirim'));
 });
 
 

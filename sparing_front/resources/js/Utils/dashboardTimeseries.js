@@ -16,7 +16,7 @@ const STATUS_FALLBACKS = {
   no_data: { status_label: 'Tidak Ada Data', status_reason: 'no_finite_measurement', status_severity: 'warning' },
   stale: { status_label: 'Tidak Ada Data', status_reason: 'stale_measurement', status_severity: 'warning' },
   critical: { status_label: 'Kritis', status_reason: 'danger_threshold_violated', status_severity: 'critical' },
-  no_flow: { status_label: 'Aliran Terhenti', status_reason: 'no_flow_threshold_violated', status_severity: 'warning' },
+  no_flow: { status_label: 'Tidak Ada Aliran', status_reason: 'no_flow_threshold_violated', status_severity: 'warning' },
   warning: { status_label: 'Peringatan', status_reason: 'warning_threshold_violated', status_severity: 'warning' },
   warning_threshold: { status_label: 'Peringatan', status_reason: 'warning_threshold_violated', status_severity: 'warning' },
   quality_check: { status_label: 'Peringatan', status_reason: 'quality_check_required', status_severity: 'warning' },
@@ -240,7 +240,7 @@ function eventCategory(event) {
   const type = value.toLowerCase();
   if (['threshold_warning', 'threshold_danger', 'threshold'].includes(type)) return 'threshold';
   if (['rapid_change', 'rapid'].includes(type)) return 'rapid';
-  if (['sensor_anomaly', 'sensor_error', 'op_status', 'sensor_fail', 'sensor_recover', 'anomaly'].includes(type)) return 'anomaly';
+  if (['sensor_anomaly', 'sensor_error', 'still_value', 'op_status', 'sensor_fail', 'sensor_recover', 'anomaly'].includes(type)) return 'anomaly';
   if (['flow_drop', 'no_flow', 'flow_restored', 'low_flow_tss_check', 'flow'].includes(type)) return 'flow';
   if (['data_gap', 'gap', 'logger_offline', 'logger_online'].includes(type) || type.startsWith('logger_')) return 'gap';
   return 'anomaly';
@@ -254,10 +254,17 @@ const EVENT_SHAPES = {
   gap: 'cross',
 };
 
+/** Where an event is drawn: one that began before the period sits at its start. */
+export function eventMarkerTime(event, meta) {
+  const start = Date.parse(meta?.date_from);
+  const time = Date.parse(event?.ts);
+  return Number.isFinite(start) && time < start ? start : time;
+}
+
 export function buildEventAnnotations(snapshot) {
   const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
   return events.flatMap((event) => {
-    const x = Date.parse(event?.ts);
+    const x = eventMarkerTime(event, snapshot?.meta);
     if (!Number.isFinite(x)) return [];
     const category = eventCategory(event);
     const genericValue = finiteOrNull(

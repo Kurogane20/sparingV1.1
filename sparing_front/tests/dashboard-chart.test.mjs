@@ -919,7 +919,7 @@ test('DebitTrendChart renders response-based flow summary, live and historical t
   assert.match(html, /25 Agu 2026 • Update terakhir 06:55/);
   assert.match(html, /0,00 m³\/jam/);
   assert.match(html, /No Flow/);
-  assert.match(html, /Aliran terhenti/);
+  assert.match(html, /Tidak ada aliran/);
   assert.match(html, /Grafik tren debit air limbah/);
   assert.match(html, /Coba Lagi/);
   assert.match(probe.tooltip, /Data Tidak Tersedia|0,00 m³\/jam/);

@@ -202,7 +202,7 @@ import ParameterTrendChart from '@/Components/Dashboard/ParameterTrendChart.vue'
 import OpsPanel from '@/Components/Dashboard/OpsPanel.vue';
 import { completenessSegments } from '@/Utils/completeness.js';
 import { formatDashboardTimestamp, localMidnightISO } from '@/Utils/dashboardTimeseries.js';
-import { FIELD_LABELS, bandState, fieldFlagged, localDateISO, monthCompliance } from '@/Utils/dashboardStatus.js';
+import { FIELD_LABELS, bandState, errorCause, fieldFlagged, localDateISO, monthCompliance } from '@/Utils/dashboardStatus.js';
 import { useApi } from '@/Composables/useApi';
 import { useDashboardTimeseries } from '@/Composables/useDashboardTimeseries';
 import { useAuth } from '@/Composables/useAuth';
@@ -396,6 +396,8 @@ const todayLabel = computed(() => {
 // measurement; like the band, the strip does not judge it.
 const latestIsMeasurement = computed(() => latestData.value?.op_status == null);
 
+const FLAG_NOTES = { still: 'nilai tidak berubah', implausible: 'nilai tidak wajar', no_flow: 'tidak ada aliran' };
+
 const parameterItems = computed(() => reportedFields.value.map((field) => ({
   field,
   label: FIELD_LABELS[field] ?? field,
@@ -407,7 +409,7 @@ const parameterItems = computed(() => reportedFields.value.map((field) => ({
   spark: sparkPoints.value[field],
   // Same per-field quality rule as the status band: a flagged value is not judged.
   flagged: Boolean(latestData.value) && (!latestIsMeasurement.value || fieldFlagged(latestData.value, field)),
-  flagNote: latestData.value && !latestIsMeasurement.value ? 'bukan pengukuran' : null,
+  flagNote: latestData.value && !latestIsMeasurement.value ? 'bukan pengukuran' : FLAG_NOTES[errorCause(latestData.value, field)],
 })));
 
 const completenessBar = computed(() => completenessSegments(completenessKpi.value));

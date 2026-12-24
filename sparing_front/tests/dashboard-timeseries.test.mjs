@@ -712,7 +712,7 @@ test('uses Indonesian status fallbacks only when backend status metadata is abse
   });
   assert.deepEqual(getFieldSummary(snapshot, 'tss'), {
     status: 'no_flow',
-    status_label: 'Aliran Terhenti',
+    status_label: 'Tidak Ada Aliran',
     status_reason: 'no_flow_threshold_violated',
     status_severity: 'warning',
   });
@@ -781,4 +781,12 @@ test('buildDangerBands shades only beyond danger limits inside the scale', () =>
   assert.deepEqual(edges(buildDangerBands({ thresholds: { tss: { danger_min: 5, danger_max: 18 } } }, 'tss', scale)), [[18, 25], [0, 5]]);
   assert.deepEqual(edges(buildDangerBands({ thresholds: { ph: { lower: { value: 6 }, upper: { value: 9 } } } }, 'ph', { min: 5, max: 10 })), [[9, 10], [5, 6]]);
   assert.deepEqual(edges(buildDangerBands({ thresholds: { ph: { danger_max: 9 } } }, 'ph', { min: 5, max: 10 })), [[9, 10]]);
+});
+
+test('an event that began before the period is drawn at the start of the period', () => {
+  const event = { ts: '2026-12-22T10:00:00Z', type: 'still_value', label: 'x', context: { current: 7.86 } };
+  const at = (meta) => buildEventAnnotations({ meta, events: [event] })[0].x;
+  assert.equal(at({ date_from: '2026-12-23T00:00:00Z' }), Date.parse('2026-12-23T00:00:00Z'));
+  assert.equal(at({ date_from: '2026-12-22T00:00:00Z' }), Date.parse(event.ts));
+  assert.equal(at(undefined), Date.parse(event.ts));
 });

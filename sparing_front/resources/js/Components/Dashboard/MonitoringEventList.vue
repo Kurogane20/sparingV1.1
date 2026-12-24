@@ -13,10 +13,11 @@ const emit = defineEmits(['focus-event']);
 
 const EVENT_PREVIEW_LIMIT = 6;
 const timeOf = (event) => {
-  const value = Date.parse(event?.ts);
+  const value = Date.parse(event?.end_ts ?? event?.ts);
   return Number.isFinite(value) ? value : -Infinity;
 };
-// The API sends events oldest-first; operators want the newest on top.
+// The API sends events oldest-first; operators want the newest on top, and what
+// is still going on counts as new however long ago it began.
 const validEvents = computed(() => (Array.isArray(props.events) ? props.events : [])
   .filter((event) => event !== null && typeof event === 'object' && !Array.isArray(event))
   .map((event, index) => ({ event, index }))
@@ -31,6 +32,10 @@ const severityText = { critical: 'Kritis', warning: 'Peringatan', info: 'Informa
 const severityShape = { critical: '▲', warning: '◆', info: '●', normal: '●' };
 
 const FIELD_LABELS = { ph: 'pH', tss: 'TSS', debit: 'Debit', cod: 'COD', nh3n: 'NH3-N', temp: 'Temperatur' };
+// These labels already name the parameter, the value and the duration.
+const TELLS_ALL = new Set(['still_value', 'no_flow']);
+const dayOf = (ts) => formatDashboardTimestamp(ts, props.timezone).split(' •')[0];
+const endText = (event) => formatDashboardTimestamp(event.end_ts, props.timezone, dayOf(event.ts) === dayOf(event.end_ts));
 function fieldLabel(field) { return FIELD_LABELS[String(field).toLowerCase()] ?? field; }
 function textValue(value) { return formatMeasurement(value); }
 function contextItems(context) {
@@ -68,13 +73,13 @@ function focusEvent(event) { emit('focus-event', event); }
         <button type="button" class="w-full px-4 py-3 text-left transition-colors hover:bg-teal-50 focus-visible:bg-teal-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-teal-700 motion-reduce:transition-none" @click="focusEvent(event)">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
-              <p class="font-semibold text-slate-800">{{ event.label || event.type || 'Event pemantauan' }}</p>
-              <p class="mt-0.5 text-xs text-slate-500">{{ formatDashboardTimestamp(event.ts, timezone) }}<span v-if="event.end_ts"> – {{ formatDashboardTimestamp(event.end_ts, timezone, true) }}</span></p>
+              <p class="text-[14px] font-semibold leading-snug text-slate-800">{{ event.label || event.type || 'Event pemantauan' }}</p>
+              <p class="mt-0.5 text-xs text-slate-500">{{ formatDashboardTimestamp(event.ts, timezone) }}<span v-if="event.end_ts"> – {{ endText(event) }}</span></p>
             </div>
             <span class="inline-flex shrink-0 items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700" :aria-label="`Keparahan: ${severityText[event.severity] ?? 'Informasi'}`"><span aria-hidden="true">{{ severityShape[event.severity] ?? '●' }}</span>{{ severityText[event.severity] ?? 'Informasi' }}</span>
           </div>
-          <p v-if="event.field || event.direction" class="mt-1 text-xs text-slate-600"><span v-if="event.field">Parameter: {{ fieldLabel(event.field) }}</span><span v-if="event.field && event.direction"> · </span><span v-if="event.direction">Arah: {{ event.direction }}</span></p>
-          <p v-if="contextItems(event.context).length" class="mt-1 text-xs text-slate-600">{{ contextItems(event.context).join(' · ') }}</p>
+          <p v-if="!TELLS_ALL.has(event.type) && (event.field || event.direction)" class="mt-1 text-xs text-slate-600"><span v-if="event.field">Parameter: {{ fieldLabel(event.field) }}</span><span v-if="event.field && event.direction"> · </span><span v-if="event.direction">Arah: {{ event.direction }}</span></p>
+          <p v-if="!TELLS_ALL.has(event.type) && contextItems(event.context).length" class="mt-1 text-xs text-slate-600">{{ contextItems(event.context).join(' · ') }}</p>
         </button>
       </li>
     </ul>
