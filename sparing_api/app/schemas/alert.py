@@ -33,6 +33,7 @@ class AlertRuleOut(BaseModel):
     is_active: bool
     reference_label: str | None = None
     regulation: str | None = None
+    is_default: bool = False   # still the numbers every new site starts with
     updated_at: datetime
     updated_by_user_id: int | None = None
 

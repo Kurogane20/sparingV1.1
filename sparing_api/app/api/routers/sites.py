@@ -4,7 +4,9 @@ from sqlalchemy import select, update, delete
 from datetime import datetime, timezone
 from app.core.db import get_db
 from app.api.deps import SiteScope, get_site_scope, require_roles
-from app.models.models import AlertRule, OperationalRule, Site, SensorHealth, SiteMonitoringConfig, ViewerSite
+from app.models.models import (
+    AlertRule, ApiKey, OperationalRule, SensorData, SensorDevice, SensorHealth, Site, SiteMonitoringConfig, ViewerSite,
+)
 from app.schemas.site import SiteCreate, SiteUpdate, SiteOut, SiteDeviceKeyOut
 from app.schemas.sensor_health import SensorConditionsOut, SensorHealthOut
 from app.schemas.monitoring import (
@@ -185,20 +187,20 @@ async def update_monitoring_config(
     config, rules, thresholds = await _load_monitoring_config(site, db)
     return _monitoring_config_out(site, config, rules, thresholds)
 
+def _site_out(s: Site) -> SiteOut:
+    return SiteOut(id=s.id, uid=s.uid, name=s.name, company_name=s.company_name, lat=s.lat, lon=s.lon,
+                   is_active=s.is_active, timezone=s.timezone or 'Asia/Jakarta', last_ingest_at=s.last_ingest_at)
+
+
 @router.get("", response_model=list[SiteOut])
 async def list_sites(db: AsyncSession = Depends(get_db), scope: SiteScope = Depends(get_site_scope)):
     stmt = select(Site).where(scope.only(Site.id))
     res = await db.execute(stmt.order_by(Site.id.desc()))
-    return [SiteOut(**{
-        "id": s.id, "uid": s.uid, "name": s.name, "company_name": s.company_name,
-        "lat": s.lat, "lon": s.lon, "is_active": s.is_active, "timezone": s.timezone or 'Asia/Jakarta'
-    }) for s in res.scalars().all()]
+    return [_site_out(s) for s in res.scalars().all()]
 
 @router.get("/{uid}", response_model=SiteOut)
 async def get_site(uid: str, db: AsyncSession = Depends(get_db), scope: SiteScope = Depends(get_site_scope)):
-    s = await _get_site(uid, db, scope)
-    return SiteOut(id=s.id, uid=s.uid, name=s.name, company_name=s.company_name,
-                   lat=s.lat, lon=s.lon, is_active=s.is_active, timezone=s.timezone or 'Asia/Jakarta')
+    return _site_out(await _get_site(uid, db, scope))
 
 @router.get("/{uid}/sensor-health", response_model=list[SensorHealthOut])
 async def get_sensor_health(uid: str, db: AsyncSession = Depends(get_db),
@@ -230,10 +232,17 @@ async def update_site(uid: str, data: SiteUpdate, db: AsyncSession = Depends(get
 
 @router.delete("/{uid}", dependencies=[Depends(require_roles("admin"))])
 async def delete_site(uid: str, db: AsyncSession = Depends(get_db)):
+    """Only a site that never got going. Readings are kept for reporting, so a site
+    with readings or devices can be made inactive but not deleted."""
     res = await db.execute(select(Site).where(Site.uid==uid))
     s = res.scalar_one_or_none()
     if not s:
         raise HTTPException(404, "Not found")
+    for model, reason in ((SensorData, "Site has readings"), (SensorDevice, "Site has devices")):
+        if (await db.execute(select(model.id).where(model.site_id == s.id).limit(1))).first():
+            raise HTTPException(409, reason)
+    for model in (ViewerSite, ApiKey):   # these do not go with the site by themselves
+        await db.execute(delete(model).where(model.site_id == s.id))
     await db.delete(s); await db.commit()
     return {"ok": True}
 
