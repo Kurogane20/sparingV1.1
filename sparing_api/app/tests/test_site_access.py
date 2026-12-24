@@ -37,7 +37,7 @@ async def world(db_session):
         site = Site(uid=uid, name=f"IPAL {uid}", company_name="C", is_active=True)
         db_session.add(site)
         await db_session.flush()
-        device = SensorDevice(site_id=site.id, name="DEVICE-001")
+        device = SensorDevice(site_id=site.id, name="DEVICE-001", serial_no="DEVICE-001")
         rule = AlertRule(site_id=site.id, field="tss", warning_max=150, danger_max=200, is_active=True)
         alert = Alert(site_id=site.id, field="tss", value=250, threshold_type="danger", status="active", triggered_at=NOW)
         db_session.add_all([device, rule, alert])
@@ -67,7 +67,7 @@ LISTS = {
 READS = [
     "/sites/{uid}", "/sites/{uid}/sensor-health", "/sites/{uid}/sensor-condition", "/sites/{uid}/monitoring-config",
     "/sites/{uid}/stats/last-seen", "/sites/{uid}/metrics", "/data/last?site_uid={uid}",
-    "/devices/{device}", "/devices/{device}/health", "/devices/{device}/maintenance",
+    "/devices/{device}", "/devices/maintenance?site_uid={uid}",
     "/alert-rules?site_uid={uid}", "/alerts/{alert}",
     "/analytics/timeseries?site_uid={uid}&preset=1h", "/analytics/gaps?site_uid={uid}",
     "/analytics/volume?site_uid={uid}", "/analytics/statistics?site_uid={uid}",
@@ -244,7 +244,7 @@ def test_every_route_checks_the_account_s_sites():
 
 @pytest.mark.anyio
 async def test_a_reading_names_only_a_device_of_its_own_site(client, db_session, world):
-    """A foreign device id would show up in the other site's device health."""
+    """A foreign device id would file the reading under the other site's logger."""
     _, headers = await _login(client, db_session, "operator", world["A"]["site"])
     before = (await db_session.execute(select(func.count(SensorData.id)))).scalar_one()
     for device_id in (world["B"]["device"], 999999):
@@ -255,15 +255,6 @@ async def test_a_reading_names_only_a_device_of_its_own_site(client, db_session,
     res = await client.post("/ingest/state", headers=headers, json={
         "site_uid": "A", "device_id": world["A"]["device"], "ts": NOW.isoformat(), "ph": 7})
     assert res.status_code == 200
-
-
-@pytest.mark.anyio
-async def test_device_health_ignores_readings_of_another_site(client, db_session, world):
-    db_session.add(SensorData(site_id=world["A"]["site"].id, device_id=world["B"]["device"], ts=NOW, ph=7))
-    await db_session.commit()
-    _, headers = await _login(client, db_session, "operator", world["B"]["site"])
-    health = (await client.get(f"/devices/{world['B']['device']}/health", headers=headers)).json()
-    assert health["data_count_24h"] == 1
 
 
 @pytest.mark.anyio

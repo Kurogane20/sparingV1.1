@@ -1,147 +1,161 @@
-from datetime import datetime, timezone, timedelta
+"""Perangkat: what is installed at a site, and the maintenance recorded for it."""
+from datetime import datetime, timedelta, timezone
 
+import jwt
 import pytest
+from sqlalchemy import select
 
 from app.core.security import hash_password
-from app.models.models import User, Site, SensorDevice, SensorData
+from app.models.models import MaintenanceLog, SensorData, SensorDevice, Site, User
+
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
+DAY = timedelta(days=1)
 
 
-async def _auth_headers(client, db, email="admin@example.com", role="admin"):
-    db.add(User(name="Admin", email=email, password_hash=hash_password("Secret123"),
-                role=role, is_active=True))
+async def _login(client, db):
+    db.add(User(name="Budi", email="admin@example.com", password_hash=hash_password("Secret123"), role="admin", is_active=True))
     await db.commit()
-    res = await client.post("/auth/login", json={"email": email, "password": "Secret123"})
+    res = await client.post("/auth/login", json={"email": "admin@example.com", "password": "Secret123"})
     return {"Authorization": f"Bearer {res.json()['access_token']}"}
 
 
-async def _site_with_device(db, uid, dev_name="DEVICE-001"):
-    site = Site(uid=uid, name=uid, company_name="C", is_active=True)
+async def _logger(db, uid="A", readings=1):
+    """A site as the first send leaves it: one logger, made by itself."""
+    site = Site(uid=uid, name=uid, company_name="C", is_active=True, device_secret="rahasia")
     db.add(site)
+    await db.flush()
+    logger = SensorDevice(site_id=site.id, name="DEVICE-001", serial_no="DEVICE-001", model="Auto-provisioned", modbus_addr=1)
+    db.add(logger)
+    await db.flush()
+    db.add_all(SensorData(site_id=site.id, device_id=logger.id, device_uid="DEVICE-001", ts=NOW - timedelta(minutes=2 * i),
+                          created_at=NOW, ph=7) for i in range(readings))
     await db.commit()
-    await db.refresh(site)
-    dev = SensorDevice(site_id=site.id, name=dev_name, serial_no=dev_name,
-                       modbus_addr=1, is_active=True)
-    db.add(dev)
-    await db.commit()
-    await db.refresh(dev)
-    return site, dev
+    return site, logger
 
 
-def _row(site_id, device_id, device_uid, ts):
-    return SensorData(site_id=site_id, device_id=device_id, device_uid=device_uid,
-                      ts=ts, created_at=datetime.now(timezone.utc), ph=7.0)
+async def _sensor(client, headers, **values):
+    res = await client.post("/devices", headers=headers, json={"site_uid": "A", "name": "Sensor pH", "field": "ph", **values})
+    assert res.status_code == 200, res.text
+    return res.json()["id"]
+
+
+def _done(days_ago, due_in=None, kind="calibration", **values):
+    return {"type": kind, "performed_at": (NOW - days_ago * DAY).isoformat(),
+            "next_due_at": None if due_in is None else (NOW + due_in * DAY).isoformat(), **values}
 
 
 @pytest.mark.anyio
-async def test_device_status_does_not_bleed_across_sites_with_shared_name(client, db_session):
-    """Two sites each have a device literally named DEVICE-001. Only site A has
-    fresh data. Site B's device must read as offline — it must NOT inherit site
-    A's last_seen via the shared device_uid/serial_no."""
-    now = datetime.now(timezone.utc)
-    site_a, dev_a = await _site_with_device(db_session, "SITE-A")
-    site_b, dev_b = await _site_with_device(db_session, "SITE-B")
-    # fresh data for A only
-    db_session.add(_row(site_a.id, dev_a.id, "DEVICE-001", now - timedelta(minutes=5)))
-    # B's only data is ancient
-    db_session.add(_row(site_b.id, dev_b.id, "DEVICE-001", now - timedelta(days=10)))
+async def test_the_list_tells_the_logger_from_the_sensors(client, db_session):
+    _, logger = await _logger(db_session)
+    headers = await _login(client, db_session)
+    sensor = await _sensor(client, headers, model="  Merk X ", serial_no=" ", modbus_addr=2)
+    rows = {row["id"]: row for row in (await client.get("/devices", headers=headers)).json()}
+    assert (rows[logger.id]["sends_data"], rows[logger.id]["field"], rows[logger.id]["site_uid"]) == (True, None, "A")
+    assert {key: rows[sensor][key] for key in ("sends_data", "field", "model", "serial_no", "modbus_addr", "records", "due")} == {
+        "sends_data": False, "field": "ph", "model": "Merk X", "serial_no": None, "modbus_addr": 2, "records": 0, "due": []}
+
+
+@pytest.mark.anyio
+async def test_the_newest_record_of_a_kind_sets_the_next_date(client, db_session):
+    await _logger(db_session)
+    headers = await _login(client, db_session)
+    sensor = await _sensor(client, headers)
+
+    async def due():
+        row = next(row for row in (await client.get("/devices", headers=headers)).json() if row["id"] == sensor)
+        return [(item["type"], (datetime.fromisoformat(item["at"]).replace(tzinfo=timezone.utc) - NOW).days) for item in row["due"]], row
+
+    for body in (_done(100, -10), _done(3, 4, "cleaning"), _done(200, 60)):   # the last one is entered late
+        assert (await client.post(f"/devices/{sensor}/maintenance", headers=headers, json=body)).status_code == 200
+    found, row = await due()
+    assert found == [("calibration", -10), ("cleaning", 4)]      # overdue is not hidden by a later date
+    assert row["records"] == 3 and set(row["last_done"]) == {"calibration", "cleaning"}
+    # Calibrated early: the older date is off, also when no new one is set.
+    await client.post(f"/devices/{sensor}/maintenance", headers=headers, json=_done(0))
+    assert (await due())[0] == [("cleaning", 4)]
+
+
+@pytest.mark.anyio
+async def test_a_record_names_its_sensor_and_who_wrote_it(client, db_session):
+    _, logger = await _logger(db_session)
+    headers = await _login(client, db_session)
+    sensor = await _sensor(client, headers)
+    res = await client.post(f"/devices/{sensor}/maintenance", headers=headers,
+                            json=_done(1, field="tss", before_value=7.4, after_value=7.0, notes="buffer 7,00"))
+    assert res.status_code == 200, res.text
+    await client.post(f"/devices/{logger.id}/maintenance", headers=headers, json=_done(5, kind="repair"))
+    rows = (await client.get("/devices/maintenance?site_uid=A", headers=headers)).json()
+    assert [(row["device_name"], row["type"], row["performed_by_name"]) for row in rows] == [
+        ("Sensor pH", "calibration", "Budi"), ("DEVICE-001", "repair", "Budi")]
+    assert (rows[0]["field"], round(rows[0]["offset"], 3)) == ("ph", -0.4)   # the sensor's own parameter
+    assert (await client.get("/devices/maintenance?site_uid=X", headers=headers)).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_a_record_is_of_the_past_and_the_next_date_comes_after(client, db_session):
+    _, logger = await _logger(db_session)
+    headers = await _login(client, db_session)
+    # Seven hours ahead of UTC: stored as the same moment.
+    local = (NOW - DAY).astimezone(timezone(timedelta(hours=7)))
+    for body, status in ((_done(-3), 422), (_done(3, -5), 422), (_done(1, kind="party"), 422),
+                         ({"type": "note", "performed_at": local.isoformat()}, 200)):
+        assert (await client.post(f"/devices/{logger.id}/maintenance", headers=headers, json=body)).status_code == status, body
+    stored = (await db_session.execute(select(MaintenanceLog.performed_at))).scalar_one()
+    assert stored.replace(tzinfo=timezone.utc) == NOW - DAY
+
+
+@pytest.mark.anyio
+async def test_one_sensor_per_parameter_until_it_is_replaced(client, db_session):
+    await _logger(db_session)
+    headers = await _login(client, db_session)
+    old = await _sensor(client, headers)
+    again = {"site_uid": "A", "name": "Sensor pH", "field": "ph"}
+    assert (await client.post("/devices", headers=headers, json=again)).status_code == 409
+    assert (await client.patch(f"/devices/{old}", headers=headers, json={"is_active": False})).status_code == 200
+    assert (await client.post("/devices", headers=headers, json=again)).status_code == 200
+    assert (await client.patch(f"/devices/{old}", headers=headers, json={"is_active": True})).status_code == 409
+    for body in ({"field": "xx"}, {"modbus_addr": 0}, {"modbus_addr": 248}, {"name": "  "}):
+        assert (await client.post("/devices", headers=headers, json={**again, "field": "tss", **body})).status_code == 422, body
+
+
+@pytest.mark.anyio
+async def test_the_id_a_logger_sends_under_cannot_change(client, db_session):
+    """With another id its next send would start a second logger."""
+    _, logger = await _logger(db_session)
+    headers = await _login(client, db_session)
+    change = lambda body: client.patch(f"/devices/{logger.id}", headers=headers, json=body)
+    assert (await change({"serial_no": "RPI-77"})).status_code == 409
+    assert (await change({"serial_no": None, "name": "Logger"})).status_code == 409
+    assert (await change({"name": "Logger IPAL", "model": "Raspberry Pi 4"})).status_code == 200
+    assert (await client.post("/devices", headers=headers, json={"site_uid": "A", "name": "DEVICE-001"})).status_code == 409
+    assert (await client.post("/devices", headers=headers, json={"site_uid": "A", "name": "Panel surya"})).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_only_an_unused_entry_is_deleted(client, db_session):
+    _, logger = await _logger(db_session)
+    headers = await _login(client, db_session)
+    wrong, used = await _sensor(client, headers), await _sensor(client, headers, field="tss", name="Sensor TSS")
+    log = (await client.post(f"/devices/{used}/maintenance", headers=headers, json=_done(1))).json()["id"]
+    delete = lambda path: client.delete(f"/devices/{path}", headers=headers)
+    assert (await delete(logger.id)).json()["detail"] == "Device has readings"
+    assert (await delete(used)).json()["detail"] == "Device has maintenance records"
+    assert (await delete(wrong)).status_code == 200
+    assert (await delete(f"{used}/maintenance/{log}")).status_code == 200
+    assert (await delete(used)).status_code == 200
+    assert [row["id"] for row in (await client.get("/devices", headers=headers)).json()] == [logger.id]
+
+
+@pytest.mark.anyio
+async def test_a_twin_logger_or_a_sensor_with_its_name_does_not_stop_the_data(client, db_session):
+    """Two loggers of one name used to answer every send with an error."""
+    site, logger = await _logger(db_session)
+    db_session.add_all([SensorDevice(site_id=site.id, name="DEVICE-001", serial_no="DEVICE-001"),
+                        SensorDevice(site_id=site.id, name="DEVICE-001", field="ph")])
     await db_session.commit()
-    headers = await _auth_headers(client, db_session)
-
-    res = await client.get("/devices", params={"site_uid": "SITE-B"}, headers=headers)
-    assert res.status_code == 200
-    dev = res.json()[0]
-    assert dev["status"] == "offline"   # not "online" borrowed from SITE-A
-
-
-@pytest.mark.anyio
-async def test_device_health_does_not_bleed_across_sites(client, db_session):
-    now = datetime.now(timezone.utc)
-    site_a, dev_a = await _site_with_device(db_session, "SITE-C")
-    site_b, dev_b = await _site_with_device(db_session, "SITE-D")
-    db_session.add(_row(site_a.id, dev_a.id, "DEVICE-001", now - timedelta(minutes=5)))
-    await db_session.commit()
-    headers = await _auth_headers(client, db_session)
-
-    res = await client.get(f"/devices/{dev_b.id}/health", headers=headers)
-    assert res.status_code == 200
-    body = res.json()
-    assert body["last_seen"] is None       # B has no data of its own
-    assert body["status"] in ("offline", "unknown")
-
-
-@pytest.mark.anyio
-async def test_device_status_uses_own_recent_data(client, db_session):
-    """Sanity: a device with its own fresh data reads online."""
-    now = datetime.now(timezone.utc)
-    site, dev = await _site_with_device(db_session, "SITE-E")
-    db_session.add(_row(site.id, dev.id, "DEVICE-001", now - timedelta(minutes=5)))
-    await db_session.commit()
-    headers = await _auth_headers(client, db_session)
-
-    res = await client.get("/devices", params={"site_uid": "SITE-E"}, headers=headers)
-    dev_out = res.json()[0]
-    assert dev_out["status"] == "online"
-
-
-@pytest.mark.anyio
-async def test_device_health_flags_overdue_maintenance(client, db_session):
-    """#14: a past next_due_at with no later maintenance reads as overdue."""
-    from app.models.models import MaintenanceLog
-    now = datetime.now(timezone.utc)
-    site, dev = await _site_with_device(db_session, "SITE-MNT")
-    db_session.add(MaintenanceLog(
-        device_id=dev.id, type="calibration", notes="cal",
-        performed_at=now - timedelta(days=40),
-        next_due_at=now - timedelta(days=10),   # due 10 days ago → overdue
-    ))
-    await db_session.commit()
-    headers = await _auth_headers(client, db_session)
-
-    res = await client.get(f"/devices/{dev.id}/health", headers=headers)
-    assert res.status_code == 200
-    body = res.json()
-    assert body["maintenance_overdue"] is True
-    assert body["calibration_overdue"] is True
-    assert body["days_until_due"] < 0
-
-
-@pytest.mark.anyio
-async def test_device_health_upcoming_maintenance_not_overdue(client, db_session):
-    from app.models.models import MaintenanceLog
-    now = datetime.now(timezone.utc)
-    site, dev = await _site_with_device(db_session, "SITE-MNT2")
-    db_session.add(MaintenanceLog(
-        device_id=dev.id, type="calibration", notes="cal",
-        performed_at=now - timedelta(days=5),
-        next_due_at=now + timedelta(days=25),   # due in future → ok
-    ))
-    await db_session.commit()
-    headers = await _auth_headers(client, db_session)
-
-    res = await client.get(f"/devices/{dev.id}/health", headers=headers)
-    body = res.json()
-    assert body["maintenance_overdue"] is False
-    assert body["days_until_due"] >= 24
-
-
-@pytest.mark.anyio
-async def test_maintenance_calibration_fields_roundtrip(client, db_session):
-    """#15: calibration before/after persist and offset is derived when omitted."""
-    now = datetime.now(timezone.utc)
-    site, dev = await _site_with_device(db_session, "SITE-CAL")
-    headers = await _auth_headers(client, db_session)
-
-    res = await client.post(f"/devices/{dev.id}/maintenance", headers=headers, json={
-        "type": "calibration", "notes": "kalibrasi pH",
-        "performed_at": now.isoformat(),
-        "next_due_at": (now + timedelta(days=30)).isoformat(),
-        "field": "ph", "before_value": 7.4, "after_value": 7.0,
-    })
-    assert res.status_code == 200
-    body = res.json()
-    assert body["field"] == "ph"
-    assert body["before_value"] == 7.4 and body["after_value"] == 7.0
-    assert round(body["offset"], 3) == -0.4   # derived after - before
-
-    lst = await client.get(f"/devices/{dev.id}/maintenance", headers=headers)
-    assert lst.json()[0]["before_value"] == 7.4
+    ts = int((NOW + timedelta(minutes=5)).timestamp())
+    token = jwt.encode({"uid": "A", "device_id": "DEVICE-001", "data": [{"datetime": ts, "pH": 7.1}]}, "rahasia", algorithm="HS256")
+    res = await client.post("/api/post-data", json={"token": token})
+    assert res.status_code == 200, res.text
+    newest = (await db_session.execute(select(SensorData.device_id).order_by(SensorData.ts.desc()).limit(1))).scalar_one()
+    assert newest == logger.id

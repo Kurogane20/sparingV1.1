@@ -130,11 +130,13 @@ async def post_data(request: Request, db: AsyncSession = Depends(get_db)):
     # Auto-provision device if it doesn't exist
     device_db_id = None
     if device_id_str:
+        # A twin must not stop the data: the oldest entry is the one with the readings.
         device = (await db.execute(
             select(SensorDevice).where(
                 SensorDevice.site_id == site.id,
+                SensorDevice.field.is_(None),
                 (SensorDevice.serial_no == device_id_str) | (SensorDevice.name == device_id_str)
-            )
+            ).order_by(SensorDevice.id).limit(1)
         )).scalar_one_or_none()
         
         if device:

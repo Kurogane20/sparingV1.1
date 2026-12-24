@@ -57,6 +57,8 @@ class SensorDevice(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"), index=True)
     name: Mapped[str] = mapped_column(String(255))
+    # What it measures (ph/tss/cod/nh3n/debit); NULL for the logger and other equipment.
+    field: Mapped[str | None] = mapped_column(String(16), nullable=True)
     modbus_addr: Mapped[int | None] = mapped_column(Integer, nullable=True)
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     serial_no: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -269,7 +271,7 @@ class MaintenanceLog(Base):
     __tablename__ = "maintenance_logs"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     device_id: Mapped[int] = mapped_column(ForeignKey("sensor_devices.id", ondelete="CASCADE"), index=True)
-    type: Mapped[str] = mapped_column(String(32))  # calibration | repair | inspection | note
+    type: Mapped[str] = mapped_column(String(32))  # calibration | cleaning | inspection | repair | note
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     performed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     performed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
