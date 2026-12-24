@@ -21,7 +21,8 @@ from app.core.logging import logger as applog
 from app.models.models import (Alert, DeviceRejection, LoggerEvent, LoggerIncident,
                                LoggerStatus, SensorData, Site)
 from app.utils.logger_diagnosis import (ALIVE_ONLY_KINDS, CONCURRENT_WINDOW, DOWN_AFTER, EVIDENCE_SLACK,
-                                        RECENT, SiteInputs, diagnose, heartbeat_alive, infer_cause, iso, utc)
+                                        RECENT, SiteInputs, diagnose, heartbeat_alive, infer_cause,
+                                        is_unclean_start, iso, utc)
 
 LOGGER_CATEGORY = "logger"
 DOWN_FIELD = "logger_down"
@@ -190,6 +191,10 @@ async def _settle_cause(db: AsyncSession, inc: LoggerIncident, ended_by: str | N
         inc.data_recovered = (await db.execute(select(func.count(SensorData.id)).where(
             SensorData.site_id == inc.site_id, SensorData.ts >= start, SensorData.ts < end))).scalar_one()
         events = await _events(db, inc.site_id, start - EVIDENCE_SLACK, end + EVIDENCE_SLACK)
+        for event in events:
+            if is_unclean_start(event):   # the readings missing before it: how long the logger was off
+                event["last_reading"] = utc(await db.scalar(select(func.max(SensorData.ts)).where(
+                    SensorData.site_id == inc.site_id, SensorData.ts < event["ts"])))
         if not evidence.get("start_detected"):
             # Only real silence times can coincide; "when detected" is the scan's own clock.
             rows = (await db.execute(select(LoggerIncident.site_id, LoggerIncident.evidence).where(

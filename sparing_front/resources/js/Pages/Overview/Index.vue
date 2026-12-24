@@ -91,7 +91,7 @@
         <div class="mb-3">
           <div class="flex items-center justify-between text-[10px] mb-1">
             <span class="font-bold text-[#617377] uppercase tracking-wide">Kelengkapan hari ini</span>
-            <span class="font-mono font-bold text-ink">{{ formatNumber(s.completeness_pct, 0) }}%</span>
+            <span class="font-mono font-bold text-ink">{{ s.completeness_pct == null ? '—' : `${formatNumber(s.completeness_pct, 0)}%` }}</span>
           </div>
           <!-- % of the readings due so far; the bar shows where the day stands. -->
           <CompletenessBar v-if="s._completeness" :segments="s._completeness" compact />

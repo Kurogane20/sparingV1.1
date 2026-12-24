@@ -32,8 +32,8 @@ const severityText = { critical: 'Kritis', warning: 'Peringatan', info: 'Informa
 const severityShape = { critical: '▲', warning: '◆', info: '●', normal: '●' };
 
 const FIELD_LABELS = { ph: 'pH', tss: 'TSS', debit: 'Debit', cod: 'COD', nh3n: 'NH3-N', temp: 'Temperatur' };
-// These labels already name the parameter, the value and the duration.
-const TELLS_ALL = new Set(['still_value', 'no_flow']);
+// These labels already say what there is to say: parameter, value, duration.
+const TELLS_ALL = new Set(['still_value', 'no_flow', 'data_gap']);
 const dayOf = (ts) => formatDashboardTimestamp(ts, props.timezone).split(' •')[0];
 const endText = (event) => formatDashboardTimestamp(event.end_ts, props.timezone, dayOf(event.ts) === dayOf(event.end_ts));
 function fieldLabel(field) { return FIELD_LABELS[String(field).toLowerCase()] ?? field; }

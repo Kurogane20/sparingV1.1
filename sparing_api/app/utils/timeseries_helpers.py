@@ -14,6 +14,7 @@ from types import MappingProxyType
 from typing import Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.utils.delivery import missing_before, missing_between, owed_since
 from app.utils.monitoring_config import (
     ALLOWED_RESOLUTIONS_SECONDS,
     DEFAULT_CADENCE_SECONDS,
@@ -76,10 +77,6 @@ class AvailabilitySummary:
     leading_missing: int = 0
     internal_missing: int = 0
     trailing_missing: int = 0
-    active_expected_slots: int = 0
-    active_missing_slots: int = 0
-    active_from: datetime | None = None
-    active_to: datetime | None = None
 
     @property
     def availability(self) -> float:
@@ -373,42 +370,39 @@ def compute_field_statistics(
     return {"count": len(values), "avg": sum(values) / len(values), "min": values[0], "max": values[-1]}
 
 
-def compute_field_availability(
-    rows: Iterable[object], field: str, date_from: datetime, date_to: datetime,
-    cadence_seconds: int, sensor_error_timestamps: set[datetime] | None = None,
-    effective_to: datetime | None = None,
+def availability_summary(
+    timestamps: Sequence[datetime], start: datetime, end: datetime,
+    cadence_seconds: int, previous: datetime | None = None,
 ) -> AvailabilitySummary:
-    start, end = as_utc(date_from), as_utc(date_to)
-    if effective_to is not None:
-        resolved_end = as_utc(effective_to)
-        if resolved_end is not None:
-            end = min(end, resolved_end)
+    """How complete sorted readings are between start and end. `previous` is the
+    last reading before start, so a period need not begin with a hole."""
     if cadence_seconds <= 0 or end <= start:
         return AvailabilitySummary(0, 0, 0, 100.0)
-    expected = math.ceil((end - start).total_seconds() / cadence_seconds)
-    delivered_slots = {
-        int((ts - start).total_seconds() // cadence_seconds)
-        for ts, _ in _range_rows(rows, field, start, end, sensor_error_timestamps)
-    }
-    delivered_slots = {slot for slot in delivered_slots if 0 <= slot < expected}
-    missing = expected - len(delivered_slots)
-    if not delivered_slots:
+    if not timestamps:
+        expected = owed_since(None, start, end, cadence_seconds)
         return AvailabilitySummary(expected, 0, expected, 0.0, leading_missing=expected)
-    first, last = min(delivered_slots), max(delivered_slots)
-    leading = first
-    trailing = expected - last - 1
-    internal = max(0, (last - first + 1) - len(delivered_slots))
-    active_expected = last - first + 1
+    leading = missing_before(timestamps[0], start, previous, cadence_seconds)
+    internal = sum(missing_between(a, b, cadence_seconds) for a, b in zip(timestamps, timestamps[1:]))
+    trailing = owed_since(timestamps[-1], start, end, cadence_seconds)
+    delivered, missing = len(timestamps), leading + internal + trailing
     return AvailabilitySummary(
-        expected_slots=expected,
-        delivered_slots=len(delivered_slots),
+        expected_slots=delivered + missing,
+        delivered_slots=delivered,
         missing_slots=missing,
-        availability_pct=(len(delivered_slots) / expected * 100.0) if expected else 100.0,
+        availability_pct=delivered / (delivered + missing) * 100.0,
         leading_missing=leading,
         internal_missing=internal,
         trailing_missing=trailing,
-        active_expected_slots=active_expected,
-        active_missing_slots=active_expected - len(delivered_slots),
-        active_from=start + timedelta(seconds=first * cadence_seconds),
-        active_to=start + timedelta(seconds=(last + 1) * cadence_seconds),
     )
+
+
+def compute_field_availability(
+    rows: Iterable[object], field: str, date_from: datetime, date_to: datetime,
+    cadence_seconds: int, sensor_error_timestamps: set[datetime] | None = None,
+    effective_to: datetime | None = None, previous: datetime | None = None,
+) -> AvailabilitySummary:
+    start, end = as_utc(date_from), as_utc(date_to)
+    if effective_to is not None:
+        end = min(end, as_utc(effective_to))
+    timestamps = sorted(ts for ts, _ in _range_rows(rows, field, start, end, sensor_error_timestamps))
+    return availability_summary(timestamps, start, end, cadence_seconds, previous)

@@ -52,7 +52,7 @@ test('StatusBand says "Patuh hari ini" with the month and today\'s completeness'
     month: monthCompliance(OCTOBER, '2026-10-27'),
     completenessPct: 96.7,
     completenessAsOf: '14:00',
-    completenessSegments: { received: 417, missing: 18, notYet: 285, total: 720, receivedPct: 57.9, missingPct: 2.5, notYetPct: 39.6 },
+    completenessSegments: { received: 417, missing: 18, late: 0, waiting: 0, notYet: 285, total: 720, receivedPct: 57.9, missingPct: 2.5, latePct: 0, waitingPct: 0, notYetPct: 39.6 },
     siteLabel: 'IPAL Utama · PT Tirta',
     dateLabel: 'Senin, 27 Okt',
     now: NOW, timezone: 'Asia/Jakarta',
@@ -65,7 +65,7 @@ test('StatusBand says "Patuh hari ini" with the month and today\'s completeness'
   assert.equal(html.match(/<li\b/g)?.length, 31);
   assert.match(html, /96,7%/);
   assert.match(html, /s\.d\. 14:00/);
-  assert.match(text(html), /417 masuk · 18 hilang · 285 belum waktunya/);
+  assert.match(text(html), /417 masuk\s+18 hilang\s+285 belum waktunya/);
   assert.doesNotMatch(html, /Catat tindak lanjut/);
   assert.match(text(html), /Melewati baku mutu: tgl 18/);
   assert.match(text(html), /Tidak ada bacaan di luar baku mutu sejauh ini\./);

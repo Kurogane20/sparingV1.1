@@ -92,7 +92,6 @@ async def test_overview_includes_sparkline_series(client, db_session):
 
 @pytest.mark.anyio
 async def test_overview_completeness_counts_since_the_sites_local_midnight(client, db_session):
-    from app.api.routers.stats import expected_readings
     from app.utils.local_day import local_midnight_utc, site_utc_offset
     headers = await _login(client, db_session, "admin", "tz@example.com")
     site = Site(uid="OV-WITA", name="Makassar", company_name="C", timezone="Asia/Makassar", is_active=True)
@@ -107,7 +106,13 @@ async def test_overview_completeness_counts_since_the_sites_local_midnight(clien
     card = next(s for s in res.json()["sites"] if s["uid"] == "OV-WITA")
     offset = site_utc_offset("Asia/Makassar", now)
     local_today = (now + offset).date()
-    due = expected_readings(local_midnight_utc(local_today, offset), now, max_hours=24)
+    elapsed = (now - local_midnight_utc(local_today, offset)).total_seconds()
+    if elapsed < 900:
+        pytest.skip("the reading would belong to yesterday")
     assert card["completeness_actual"] == 1
-    assert abs(card["completeness_expected"] - due) <= 1
+    # Everything since local midnight except the last 10 minutes, still waiting for the hourly send.
+    assert abs(card["completeness_expected"] - (elapsed - 600) / 120) <= 1.5
+    assert card["completeness_waiting"] in (4, 5)
+    assert card["completeness_missing"] == card["completeness_expected"] - 1
+    assert card["completeness_late"] == card["completeness_marked"] == 0
     assert card["completeness_expected_total"] == 30 * 24

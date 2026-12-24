@@ -13,9 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import get_db
 from app.api.deps import require_roles
 from app.models.models import Site, SensorData, AlertRule, Alert, LoggerStatus
+from app.utils.delivery import load_deliveries
 from app.utils.device_health import compute_health_status
 from app.api.routers.stats import (
-    READINGS_PER_SITE_PER_HOUR, _compliance_window, _pct, expected_readings,
+    READINGS_PER_SITE_PER_HOUR, _compliance_window, _pct,
 )
 from app.utils.local_day import local_midnight_utc, site_utc_offset
 
@@ -73,6 +74,15 @@ async def overview(db: AsyncSession = Depends(get_db)):
     for r in rules:
         rules_by_site.setdefault(r.site_id, []).append(r)
 
+    # Today's completeness, since each site's local midnight: the same rule as the
+    # Dashboard "Kelengkapan hari ini" card, so the two numbers match.
+    sites_by_midnight: dict[datetime, list[int]] = {}
+    for site in sites:
+        sites_by_midnight.setdefault(_local_midnight_utc(now, site.timezone), []).append(site.id)
+    deliveries = {}
+    for midnight, ids in sites_by_midnight.items():
+        deliveries.update(await load_deliveries(db, ids, midnight, now))
+
     items = []
     online_count = 0
     total_active_alarms = 0
@@ -128,20 +138,7 @@ async def overview(db: AsyncSession = Depends(get_db)):
         if compliance_pct is not None:
             compliance_values.append(compliance_pct)
 
-        # Today's completeness (measurements only, since the site's local midnight)
-        since_today = _local_midnight_utc(now, site.timezone)
-        actual_today = (await db.execute(
-            select(func.count(SensorData.id)).where(
-                SensorData.site_id == site.id,
-                SensorData.op_status.is_(None),
-                SensorData.ts >= since_today,
-            )
-        )).scalar_one() or 0
-        # Target = readings due since local midnight, the same convention as the
-        # Dashboard "Kelengkapan hari ini" card so the two numbers match.
-        expected_today = expected_readings(since_today, now, max_hours=24)
-        completeness_pct = min(100.0, round(actual_today * 100.0 / expected_today, 1)) if expected_today else 0.0
-
+        today = deliveries[site.id]
         ls = logger_by_site.get(site.id)
         items.append({
             "uid": site.uid,
@@ -152,10 +149,14 @@ async def overview(db: AsyncSession = Depends(get_db)):
             "active_alarms": active,
             "danger_alarms": danger,
             "compliance_pct": compliance_pct,       # null when no rules/data
-            "completeness_pct": completeness_pct,
+            "completeness_pct": today.pct,          # null while nothing is due yet
             # Received / due so far / whole day — for the three-part day bar.
-            "completeness_actual": actual_today,
-            "completeness_expected": expected_today,
+            "completeness_actual": today.received,
+            "completeness_expected": today.due,
+            "completeness_missing": today.missing,
+            "completeness_late": today.late,
+            "completeness_waiting": today.waiting,
+            "completeness_marked": today.marked,
             "completeness_expected_total": READINGS_PER_SITE_PER_HOUR * 24,
             "logger_state": ls.state if ls else None,
             "logger_last_heartbeat_at": _aware(ls.last_heartbeat_at).isoformat() if ls and ls.last_heartbeat_at else None,

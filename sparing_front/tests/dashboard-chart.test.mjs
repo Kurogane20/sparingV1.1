@@ -1134,8 +1134,31 @@ test('completeness card shows the share of data due so far and where the day sta
   assert.match(html, /96,7%/);
   assert.match(html, /s\.d\. 17:04/);
   const text = html.replace(/<!--[\s\S]*?-->|<[^>]+>/g, '').replace(/\s+/g, ' ');
-  assert.match(text, /496 masuk · 17 hilang · 207 belum waktunya/);
-  assert.match(html, /aria-label="496 dari 513 data yang seharusnya sudah masuk; 207 data lagi sampai akhir hari"/);
+  assert.match(text, /496 masuk\s*17 hilang\s*207 belum waktunya/);
+  assert.match(html, /aria-label="Hari ini: 496 bacaan masuk, 17 hilang, 207 belum waktunya"/);
+});
+
+test('completeness card tells waiting, late and missing readings apart', async () => {
+  const card = async (kpi) => (await renderDashboard({
+    snapshot: sampleDebitSnapshot(),
+    kpis: { completenessKpi: { expected_total: 720, as_of: '2026-12-24T02:07:00Z', ...kpi } },
+  })).replace(/<!--[\s\S]*?-->|<[^>]+>/g, '').replace(/\s+/g, ' ');
+
+  const healthy = await card({ actual: 251, expected: 251, missing: 0, late: 0, waiting: 23, pct: 100 });
+  assert.match(healthy, /100% s\.d\. 09:07/);
+  assert.match(healthy, /251 masuk\s*0 hilang\s*23 menunggu kiriman\s*446 belum waktunya/);
+
+  const silent = await card({ actual: 151, expected: 280, missing: 6, late: 123, waiting: 0, pct: 53.9 });
+  assert.match(silent, /151 masuk\s*6 hilang\s*123 belum diterima\s*440 belum waktunya/);
+
+  const calibrated = await card({ actual: 244, expected: 274, missing: 0, late: 0, waiting: 0, marked: 30, pct: 89.1 });
+  assert.match(calibrated, /244 masuk\s*0 hilang\s*30 kalibrasi\/berhenti\s*446 belum waktunya/);
+  assert.doesNotMatch(healthy + silent, /kalibrasi/);
+
+  // Just after midnight nothing is due yet: no percentage, and certainly not 0%.
+  const midnight = await card({ actual: 0, expected: 0, missing: 0, late: 0, waiting: 5, pct: null });
+  assert.match(midnight, /Kelengkapan hari ini\s*—/);
+  assert.match(midnight, /0 masuk\s*0 hilang\s*5 menunggu kiriman\s*715 belum waktunya/);
 });
 
 test('compact water chart draws only the requested field, without card, heading or summaries, and shades beyond the danger limit', async () => {
