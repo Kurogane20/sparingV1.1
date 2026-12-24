@@ -16,7 +16,7 @@ router = APIRouter()
 
 async def _get_device(id: int, db: AsyncSession, scope: SiteScope) -> SensorDevice:
     device = (await db.execute(select(SensorDevice).where(SensorDevice.id == id))).scalar_one_or_none()
-    if not device:
+    if not device or device.site_id is None:   # its site is gone
         raise HTTPException(404, "Not found")
     scope.check(device.site_id)
     return device
@@ -81,7 +81,8 @@ async def create_device(data: DeviceCreate, db: AsyncSession = Depends(get_db),
 @router.get("", response_model=list[DeviceOut])
 async def list_devices(site_uid: str | None = None, db: AsyncSession = Depends(get_db), scope: SiteScope = Depends(get_site_scope)):
     """What is installed, with the newest record of each kind of work and the next dates."""
-    stmt = select(SensorDevice).where(scope.only(SensorDevice.site_id))
+    # A deleted site may have left its logger behind: that one is installed nowhere.
+    stmt = select(SensorDevice).where(SensorDevice.site_id.is_not(None), scope.only(SensorDevice.site_id))
     if site_uid:
         res = await db.execute(select(Site).where(Site.uid==site_uid))
         site = res.scalar_one_or_none()

@@ -56,6 +56,20 @@ async def test_the_list_tells_the_logger_from_the_sensors(client, db_session):
 
 
 @pytest.mark.anyio
+async def test_a_device_whose_site_is_gone_does_not_break_the_list(client, db_session):
+    _, logger = await _logger(db_session)
+    left = SensorDevice(site_id=None, name="DEVICE-001", serial_no="DEVICE-001", is_active=False)
+    db_session.add(left)
+    await db_session.commit()
+    headers = await _login(client, db_session)
+    res = await client.get("/devices", headers=headers)
+    assert (res.status_code, [row["id"] for row in res.json()]) == (200, [logger.id])
+    assert (await client.get(f"/devices/{left.id}", headers=headers)).status_code == 404
+    assert (await client.patch(f"/devices/{left.id}", headers=headers, json={"model": "X"})).status_code == 404
+    assert (await client.delete(f"/devices/{left.id}", headers=headers)).status_code == 200
+
+
+@pytest.mark.anyio
 async def test_the_newest_record_of_a_kind_sets_the_next_date(client, db_session):
     await _logger(db_session)
     headers = await _login(client, db_session)
