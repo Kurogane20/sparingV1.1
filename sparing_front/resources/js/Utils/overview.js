@@ -1,12 +1,16 @@
 // Command Center presentation helpers.
 import { completenessSegments } from './completeness.js';
 
-// Today's completeness of one site card as received / missing / not yet due.
+// Today's completeness of one site card, as on the dashboard.
 export function siteCompleteness(site) {
   return completenessSegments({
     actual: site?.completeness_actual,
     expected: site?.completeness_expected,
     expected_total: site?.completeness_expected_total,
+    missing: site?.completeness_missing,
+    late: site?.completeness_late,
+    waiting: site?.completeness_waiting,
+    marked: site?.completeness_marked,
   });
 }
 

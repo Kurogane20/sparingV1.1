@@ -11,6 +11,21 @@ test('day bar splits the whole day into received, missing and not yet due', () =
   assert.equal(Math.round((bar.receivedPct + bar.missingPct + bar.notYetPct) * 10), 1000, 'widths fill the bar exactly');
 });
 
+test('readings waiting for the hourly send and readings of a silent site are not called missing', () => {
+  const healthy = completenessSegments({ actual: 251, expected: 251, expected_total: 720, missing: 0, late: 0, waiting: 23 });
+  assert.deepEqual([healthy.received, healthy.missing, healthy.late, healthy.waiting, healthy.notYet], [251, 0, 0, 23, 446]);
+
+  const silent = completenessSegments({ actual: 151, expected: 280, expected_total: 720, missing: 6, late: 123, waiting: 0 });
+  assert.deepEqual([silent.received, silent.missing, silent.late, silent.waiting, silent.notYet], [151, 6, 123, 0, 440]);
+
+  const calibrated = completenessSegments({ actual: 244, expected: 274, expected_total: 720, missing: 0, late: 0, waiting: 0, marked: 30 });
+  assert.deepEqual([calibrated.received, calibrated.missing, calibrated.marked, calibrated.notYet], [244, 0, 30, 446]);
+  for (const bar of [healthy, silent, calibrated]) {
+    const widths = bar.receivedPct + bar.missingPct + bar.markedPct + bar.latePct + bar.waitingPct + bar.notYetPct;
+    assert.equal(Math.round(widths * 10), 1000, 'widths fill the bar exactly');
+  }
+});
+
 test('more readings than due never shows a negative gap', () => {
   const bar = completenessSegments({ actual: 520, expected: 513, expected_total: 720 });
 

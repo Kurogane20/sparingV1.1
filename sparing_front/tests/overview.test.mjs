@@ -29,4 +29,8 @@ test('site card completeness uses the same three-part day bar as the dashboard',
   const bar = siteCompleteness({ completeness_actual: 496, completeness_expected: 513, completeness_expected_total: 720 });
   assert.deepEqual([bar.received, bar.missing, bar.notYet], [496, 17, 207]);
   assert.equal(siteCompleteness({ completeness_pct: 90 }), null, 'older API without counts');
+  const waiting = siteCompleteness({ completeness_actual: 251, completeness_expected: 251, completeness_expected_total: 720,
+    completeness_missing: 0, completeness_late: 0, completeness_waiting: 23, completeness_marked: 0 });
+  assert.deepEqual([waiting.missing, waiting.waiting, waiting.notYet], [0, 23, 446]);
+  assert.equal(siteCompleteness({ completeness_actual: 244, completeness_expected: 274, completeness_marked: 30 }).marked, 30);
 });

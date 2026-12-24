@@ -737,12 +737,14 @@ test('MonitoringEventList lets a sentence that says everything stand alone', asy
     events: [
       { id: 'a', ts: '2026-12-22T17:15:00Z', end_ts: '2026-12-23T09:31:00Z', type: 'still_value', field: 'ph', severity: 'warning', label: 'Nilai pH tidak berubah selama 16 jam 16 menit (tetap 7,86)', context: { current: 7.86 } },
       { id: 'b', ts: '2026-12-23T20:00:00Z', end_ts: '2026-12-24T02:00:00Z', type: 'no_flow', field: 'debit', severity: 'info', label: 'Tidak ada aliran selama 6 jam', context: { current: 0 } },
+      { id: 'g', ts: '2026-12-22T16:58:00Z', end_ts: '2026-12-23T00:03:00Z', type: 'data_gap', severity: 'warning', label: 'Data kosong 7 jam 9 menit karena logger mati', context: { interval_seconds: 25560 } },
     ],
-    eventTotal: 2,
+    eventTotal: 3,
     timezone: 'Asia/Jakarta',
   });
   assert.match(html, /Nilai pH tidak berubah selama 16 jam 16 menit \(tetap 7,86\)/);
-  assert.doesNotMatch(html, /Parameter:|Nilai: /);
+  assert.match(html, /Data kosong 7 jam 9 menit karena logger mati/);
+  assert.doesNotMatch(html, /Parameter:|Nilai: |Interval: /);
   // 00:15 to 16:31 on one local day; 03:00 to 09:00 likewise.
   assert.match(html, /23 Des 2026 • 00:15(?:<[^>]+>|<!--.*?-->)* – 16:31/);
 
