@@ -128,7 +128,6 @@ export function useApi() {
   const updateSite = (uid, data) => request('PATCH', `/sites/${uid}`, data);
   const deleteSite = (uid) => request('DELETE', `/sites/${uid}`);
   const getSiteStats = (uid) => request('GET', `/sites/${uid}/stats/last-seen`);
-  const getSiteMetrics = (uid, params = {}) => request('GET', `/sites/${uid}/metrics`, null, { params });
 
   // Devices endpoints
   const getDevices = (params = {}) => request('GET', '/devices', null, { params });
@@ -240,12 +239,8 @@ export function useApi() {
   const getCompliance = (days = 30, siteUid = null) => request('GET', '/stats/compliance', null, { params: { days, ...(siteUid ? { site_uid: siteUid } : {}) } });
   const getCompleteness = (hours = 24, siteUid = null, dateFrom = null) => request('GET', '/stats/completeness', null, { params: { hours, ...(siteUid ? { site_uid: siteUid } : {}), ...(dateFrom ? { date_from: dateFrom } : {}) } });
   const getComplianceDaily = (month, siteUid = null) => request('GET', '/stats/compliance-daily', null, { params: { month, ...(siteUid ? { site_uid: siteUid } : {}) } });
-  const getDataGaps = (siteUid, params = {}) => request('GET', '/analytics/gaps', null, { params: { site_uid: siteUid, ...params } });
-  const getTotalVolume = (siteUid, params = {}) => request('GET', '/analytics/volume', null, { params: { site_uid: siteUid, ...params } });
   const getOverview = () => request('GET', '/overview');
-  const getStatistics = (siteUid, params = {}) => request('GET', '/analytics/statistics', null, { params: { site_uid: siteUid, ...params } });
-  const getAvailability = (siteUid, params = {}) => request('GET', '/analytics/availability', null, { params: { site_uid: siteUid, ...params } });
-  const getTransmission = (siteUid, params = {}) => request('GET', '/analytics/transmission', null, { params: { site_uid: siteUid, ...params } });
+  const getPeriodAnalysis = (siteUid, params) => request('GET', '/analytics/period', null, { params: { site_uid: siteUid, ...params } });
 
   // Logger monitoring
   const getLoggerStatus = () => request('GET', '/logger/status');
@@ -275,7 +270,6 @@ export function useApi() {
     updateSite,
     deleteSite,
     getSiteStats,
-    getSiteMetrics,
     // Devices
     getDevices,
     createDevice,
@@ -322,11 +316,7 @@ export function useApi() {
     getCompleteness,
     getComplianceDaily,
     getOverview,
-    getDataGaps,
-    getTotalVolume,
-    getStatistics,
-    getAvailability,
-    getTransmission,
+    getPeriodAnalysis,
     // Logger
     getLoggerStatus,
     getLoggerEvents,

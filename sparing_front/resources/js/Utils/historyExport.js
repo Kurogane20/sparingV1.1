@@ -52,7 +52,7 @@ export async function fetchAllRows(getData, params, { onProgress = () => {}, par
 }
 
 /** A real Excel date on the site's clock, so the column sorts and charts. */
-const dateCell = (ts, offset, format) => ({
+export const dateCell = (ts, offset, format) => ({
   t: 'n', v: (parseUTC(ts).getTime() + offset) / DAY + EXCEL_EPOCH, z: format,
 });
 
