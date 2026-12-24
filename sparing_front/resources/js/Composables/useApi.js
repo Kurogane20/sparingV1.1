@@ -72,7 +72,7 @@ apiClient.interceptors.response.use(
         // The session really ended (refresh token expired or revoked).
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
-        window.location.href = '/login';
+        window.location.href = '/login?reason=ended';
       }
     } else if (error.response?.status === 403) {
       // Forbidden - user doesn't have access to this resource

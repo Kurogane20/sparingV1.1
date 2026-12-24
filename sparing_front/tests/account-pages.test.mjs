@@ -245,6 +245,8 @@ test('the sign-in page says why it did not work', async () => {
   globalThis.__api = { login: async () => { throw status ? { response: { status, data: { detail: 'x' } } } : new Error('offline'); } };
   let state;
   await renderToString(createSSRApp({ setup: (props) => { state = page.setup(props, { expose: () => {} }); return () => null; } }));
+  state.email.value = 'budi@example.com';
+  state.password.value = 'x';
   const said = {};
   for (status of [401, 403, 422, 429, 500, null]) {
     await state.handleLogin();
