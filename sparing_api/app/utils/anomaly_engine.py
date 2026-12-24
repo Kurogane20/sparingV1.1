@@ -351,7 +351,7 @@ async def _maybe_create_alert(db: AsyncSession, site_id: int, device_uid: "str |
     ))
 
 
-async def _never_reported(db: AsyncSession, site_id: int, field: str, anchor: datetime) -> bool:
+async def never_reported(db: AsyncSession, site_id: int, field: str, anchor: datetime) -> bool:
     """True when `field` has no non-zero reading in the lookback window."""
     from app.models.models import SensorData
     col = getattr(SensorData, field)
@@ -420,7 +420,7 @@ async def detect_realtime(site_id: int, site_uid: str, device_uid, readings: lis
                 if (
                     field in OPTIONAL_FIELDS
                     and all(value == 0 for _, value in batch_vals)
-                    and await _never_reported(db, site_id, field, anchor)
+                    and await never_reported(db, site_id, field, anchor)
                 ):
                     if update_alerts:
                         await _resolve_not_installed_alerts(db, site_id, field)
