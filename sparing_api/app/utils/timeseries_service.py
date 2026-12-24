@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
@@ -29,6 +30,7 @@ from app.schemas.timeseries import (
     TimeseriesSeries,
     TimeseriesThreshold,
 )
+from app.utils.anomaly_engine import check_implausible
 from app.utils.monitoring_config import (
     DEFAULT_CADENCE_SECONDS,
     DEFAULT_MAX_CHART_POINTS,
@@ -46,6 +48,17 @@ from app.utils.operational_rules import (
     derive_rapid_change_detection,
 )
 from app.utils.quality import field_quality_ok
+from app.utils.still_value import (
+    MAX_SILENCE,
+    STILL_MIN_MINUTES,
+    is_no_flow,
+    minutes_between,
+    no_flow_sentence,
+    still_limit_minutes,
+    still_sentence,
+    still_since,
+    value_runs,
+)
 from app.utils.time import as_utc
 from app.utils.timeseries_helpers import (
     AvailabilitySummary,
@@ -83,6 +96,16 @@ class _EventCandidate:
 
 
 @dataclass(frozen=True)
+class _Remark:
+    """One stretch of a parameter that belongs in the event list."""
+    kind: str   # "still_value" | "no_flow" | "implausible" | "doubtful"
+    field: str
+    start: datetime
+    end: datetime
+    value: float | None
+
+
+@dataclass(frozen=True)
 class _StatusDetails:
     code: str
     label: str
@@ -94,6 +117,9 @@ _STATUS_DETAILS = {
     "sensor_error": _StatusDetails(
         "sensor_error", "Kesalahan Sensor", "explicit_sensor_error", "critical"
     ),
+    "still_value": _StatusDetails(
+        "warning", "Nilai Tidak Berubah", "still_value", "warning"
+    ),
     "no_data": _StatusDetails(
         "no_data", "Tidak Ada Data", "no_finite_measurement", "warning"
     ),
@@ -104,7 +130,7 @@ _STATUS_DETAILS = {
         "critical", "Kritis", "danger_threshold_violated", "critical"
     ),
     "no_flow": _StatusDetails(
-        "no_flow", "Aliran Terhenti", "no_flow_threshold_violated", "warning"
+        "no_flow", "Tidak Ada Aliran", "no_flow_threshold_violated", "warning"
     ),
     "warning_threshold": _StatusDetails(
         "warning", "Peringatan", "warning_threshold_violated", "warning"
@@ -254,6 +280,76 @@ def _sensor_error_timestamps(
     return errors
 
 
+async def _judge_sensor_errors(
+    db: AsyncSession,
+    site_id: int,
+    rows: list[NormalizedReading],
+    fields: tuple[str, ...],
+    sensor_errors: dict[str, set[datetime]],
+    hard_invalid: dict[str, dict[datetime, float]],
+    has_flow_rule: bool,
+) -> tuple[list[NormalizedReading], dict[str, set[datetime]], list[_Remark]]:
+    """Say why a value was marked, once per stretch instead of once per delivery.
+
+    A mark only tells that something was wrong. A value that stood still is
+    measured again with today's limits, so a mark of the former, stricter rule
+    (pH or debit after 15 minutes, a debit of 0) no longer counts as an error."""
+    remarks: list[_Remark] = []
+    kept: dict[str, set[datetime]] = {}
+    dropped: dict[datetime, set[str]] = {}
+    for field in fields:
+        samples = [(row.ts, float(row.values[field])) for row in rows
+                   if row.op_status is None and row.values.get(field) is not None]
+        impossible = dict(hard_invalid[field])
+        impossible.update((ts, value) for ts, value in samples
+                          if ts in sensor_errors[field] and check_implausible(field, value))
+        kept[field] = set(sensor_errors[field])
+
+        open_remark: _Remark | None = None
+        for ts, value in sorted({**dict(samples), **impossible}.items()):
+            if ts not in impossible:
+                open_remark = None
+            elif open_remark is None or ts - open_remark.end > MAX_SILENCE:
+                open_remark = _Remark("implausible", field, ts, ts, value)
+                remarks.append(open_remark)
+            else:
+                open_remark = replace(open_remark, end=ts, value=value)
+                remarks[-1] = open_remark
+
+        marked = sorted(kept[field] - impossible.keys())
+        for start, end, value in value_runs(samples):
+            marks = marked[bisect_left(marked, start):bisect_right(marked, end)]
+            no_flow = is_no_flow(field, value)
+            if not marks and (not no_flow or has_flow_rule):
+                continue
+            if start == samples[0][0]:
+                start = await still_since(db, site_id, field, value, start)
+            minutes = minutes_between(start, end)
+            if no_flow and minutes >= STILL_MIN_MINUTES:
+                if not has_flow_rule:
+                    remarks.append(_Remark("no_flow", field, start, end, value))
+            elif marks and minutes >= still_limit_minutes(field):
+                remarks.append(_Remark("still_value", field, start, end, value))
+                continue
+            elif minutes < STILL_MIN_MINUTES:
+                remarks.extend(_Remark("doubtful", field, ts, ts, value) for ts in marks)
+                continue
+            kept[field].difference_update(marks)
+            for ts in marks:
+                dropped.setdefault(ts, set()).add(field)
+
+    def without_dropped_marks(row: NormalizedReading) -> NormalizedReading:
+        gone = dropped.get(row.ts)
+        if not gone or row.classification != "sensor_error":
+            return row
+        left = (row.flagged_fields if row.flagged_fields is not None else frozenset(fields)) - gone
+        if left:
+            return replace(row, flagged_fields=left)
+        return replace(row, flagged_fields=None, quality_flag=None, classification="accepted")
+
+    return [without_dropped_marks(row) for row in rows], kept, remarks
+
+
 def _field_samples(
     rows: list[NormalizedReading], field: str, sensor_errors: set[datetime]
 ) -> list[tuple[NormalizedReading, float]]:
@@ -371,7 +467,10 @@ def _field_status_details(
     alert_rule: AlertRule | None,
     event_reason: str | None,
     is_stale: bool,
+    stands_still: bool = False,
 ) -> _StatusDetails:
+    if stands_still:
+        return _STATUS_DETAILS["still_value"]
     if current_quality == "sensor_error":
         return _STATUS_DETAILS["sensor_error"]
     if current is None:
@@ -626,42 +725,38 @@ def _row_events(
                         field=field,
                         severity="warning",
                         direction=None,
-                        label="Anomali Sensor",
+                        # The only check that sets this flag looks for jumps.
+                        label=f"Lonjakan {PARAMETER_META[field]['label']}" if field else "Anomali Sensor",
                         context=TimeseriesEventContext(current=current),
                     )
                 )
     return events
 
 
-def _sensor_error_events(
-    site_uid: str,
-    rows: list[NormalizedReading],
-    sensor_errors: dict[str, set[datetime]],
-    hard_invalid: dict[str, dict[datetime, float]],
-) -> list[_EventCandidate]:
-    rows_by_timestamp = {row.ts: row for row in rows}
+def _remark_events(site_uid: str, remarks: list[_Remark]) -> list[_EventCandidate]:
     events: list[_EventCandidate] = []
-    for field in sorted(sensor_errors):
-        for timestamp in sorted(sensor_errors[field]):
-            row = rows_by_timestamp.get(timestamp)
-            value = hard_invalid[field].get(timestamp)
-            if value is None and row is not None and row.values.get(field) is not None:
-                value = float(row.values[field])
-            events.append(
-                _EventCandidate(
-                    id=_event_id(
-                        site_uid, "sensor_error", "exact_quality", field, timestamp
-                    ),
-                    ts=timestamp,
-                    end_ts=None,
-                    type="sensor_error",
-                    field=field,
-                    severity="critical",
-                    direction=None,
-                    label="Kesalahan Sensor",
-                    context=TimeseriesEventContext(current=value),
-                )
+    for remark in remarks:
+        name = PARAMETER_META[remark.field]["label"]
+        minutes = minutes_between(remark.start, remark.end)
+        event_type, severity, label = {
+            "still_value": ("still_value", "warning", still_sentence(remark.field, remark.value or 0.0, minutes)),
+            "no_flow": ("no_flow", "info", no_flow_sentence(minutes)),
+            "implausible": ("sensor_error", "critical", f"Nilai {name} tidak wajar"),
+            "doubtful": ("sensor_error", "warning", f"Nilai {name} diragukan"),
+        }[remark.kind]
+        events.append(
+            _EventCandidate(
+                id=_event_id(site_uid, event_type, remark.kind, remark.field, remark.start),
+                ts=remark.start,
+                end_ts=remark.end if remark.end > remark.start else None,
+                type=event_type,
+                field=remark.field,
+                severity=severity,
+                direction=None,
+                label=label,
+                context=TimeseriesEventContext(current=remark.value),
             )
+        )
     return events
 
 
@@ -748,7 +843,7 @@ def _flow_event_candidate(
 ) -> _EventCandidate:
     labels = {
         "flow_drop": "Penurunan Aliran",
-        "no_flow": "Aliran Terhenti",
+        "no_flow": "Tidak ada aliran",
         "flow_restored": "Aliran Pulih",
         "low_flow_tss_check": "Perlu Pemeriksaan TSS saat Aliran Rendah",
     }
@@ -1124,6 +1219,12 @@ async def build_timeseries_response(
     )
     for field in fields:
         sensor_errors[field].update(hard_invalid[field])
+    has_flow_rule = _flow_rule_config(next(
+        (rule for rule in snapshot.operational_rules if rule.rule_type == "flow_state" and rule.field == "debit"), None,
+    )) is not None
+    normalized_rows, sensor_errors, remarks = await _judge_sensor_errors(
+        db, site.id, normalized_rows, fields, sensor_errors, hard_invalid, has_flow_rule
+    )
     accepted_measurement_rows = _accepted_measurement_rows(
         normalized_rows, fields, sensor_errors
     )
@@ -1167,9 +1268,7 @@ async def build_timeseries_response(
             continuity_segments,
         ),
         *_row_events(site.uid, normalized_rows),
-        *_sensor_error_events(
-            site.uid, normalized_rows, sensor_errors, hard_invalid
-        ),
+        *_remark_events(site.uid, remarks),
         *_logger_events(site.uid, snapshot.logger_events),
     ]
     (
@@ -1185,6 +1284,11 @@ async def build_timeseries_response(
         cadence_seconds=cadence_seconds,
     )
     event_candidates.extend(operational_events)
+    newest = {field: row.ts for row in normalized_rows for field in fields if row.values.get(field) is not None}
+    remarked_now = {(remark.field, remark.kind) for remark in remarks if remark.end == newest.get(remark.field)}
+    if ("debit", "no_flow") in remarked_now:
+        current_flow_state = "no_flow"
+        current_event_reasons["debit"] = "no_flow_active"
     event_candidates.extend(
         _major_gap_events(site.uid, normalized_rows, cadence_seconds)
     )
@@ -1230,23 +1334,15 @@ async def build_timeseries_response(
             rules_by_field.get(field),
             current_event_reasons.get(field),
             is_stale,
+            stands_still=current_quality == "sensor_error" and (field, "still_value") in remarked_now,
         )
         flow_state = None
         if field == "debit":
             if current_quality == "sensor_error":
-                flow_state = "sensor_error"
+                flow_state = "still_value" if status.reason == "still_value" else "sensor_error"
             elif current is None or is_stale:
                 flow_state = "no_data"
-            elif _flow_rule_config(
-                next(
-                    (
-                        rule
-                        for rule in snapshot.operational_rules
-                        if rule.rule_type == "flow_state" and rule.field == "debit"
-                    ),
-                    None,
-                )
-            ) is not None:
+            else:
                 flow_state = current_flow_state
         statistics[field] = FieldStatistics(
             current=_rounded(current, field),

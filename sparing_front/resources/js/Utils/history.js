@@ -2,7 +2,7 @@
 // the period on the site's own clock, the columns, and what each row says. Pure
 // functions, shared by the table and the Excel file so both tell the same story.
 import {
-  FIELD_LABELS, fieldFlagged, isOutsideLimit, localDateISO,
+  FIELD_LABELS, errorCause, fieldFlagged, isOutsideLimit, localDateISO,
 } from './dashboardStatus.js';
 import { timezoneOffsetMs } from './dashboardTimeseries.js';
 import { getSensorName, getSensorUnit, parseUTC, zoneAbbr } from './helpers.js';
@@ -191,6 +191,13 @@ function joinNames(fields) {
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} dan ${names.at(-1)}` : names[0] ?? '';
 }
 
+// The sensor was read in all these cases; what is in doubt is the value.
+const CAUSE_TEXT = {
+  still: (name) => `Nilai ${name} tidak berubah`,
+  implausible: (name) => `Nilai ${name} tidak wajar`,
+  no_flow: () => 'Tidak ada aliran',
+};
+
 /** The Keterangan column: everything colour says, in words. All fields count, also
  *  hidden ones: a row listed under "Di luar baku mutu" must say why. */
 export function rowNotes(row, rules, interval = 'raw') {
@@ -204,8 +211,9 @@ export function rowNotes(row, rules, interval = 'raw') {
   if (row.quality_flag) {
     const named = typeof row.quality_fields === 'string'
       ? COLUMN_ORDER.filter((field) => row.quality_fields.split(',').includes(field)) : [];
-    if (row.quality_flag === 'sensor_error' && named.length === 1) {
-      notes.push({ tone: 'doubt', text: `Sensor ${joinNames(named)} gagal dibaca` });
+    const cause = named.length === 1 ? errorCause(row, named[0]) : '';
+    if (cause) {
+      notes.push({ tone: 'doubt', text: CAUSE_TEXT[cause](joinNames(named)) });
     } else {
       notes.push({ tone: 'doubt', text: named.length ? `${joinNames(named)} diragukan` : 'Semua nilai diragukan' });
     }

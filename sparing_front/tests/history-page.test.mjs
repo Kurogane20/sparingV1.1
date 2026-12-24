@@ -128,7 +128,10 @@ test('Keterangan says in words what colour shows', () => {
   assert.deepEqual(notes({}), []);
   assert.deepEqual(notes({ tss: 250, ph: 5 }), ['pH dan TSS di luar baku mutu']);
   assert.deepEqual(notes({ tss: 250 }, 'hourly'), ['Rata-rata TSS di luar baku mutu']);
-  assert.deepEqual(notes({ cod: 0, quality_flag: 'sensor_error', quality_fields: ',cod,' }), ['Sensor COD gagal dibaca']);
+  assert.deepEqual(notes({ cod: 0, quality_flag: 'sensor_error', quality_fields: ',cod,' }), ['Nilai COD tidak berubah']);
+  assert.deepEqual(notes({ ph: 13, quality_flag: 'sensor_error', quality_fields: ',ph,' }), ['Nilai pH tidak wajar']);
+  assert.deepEqual(notes({ debit: 0, quality_flag: 'sensor_error', quality_fields: ',debit,' }), ['Tidak ada aliran']);
+  assert.deepEqual(notes({ debit: 0, quality_flag: 'sensor_error', quality_fields: ',ph,debit,' }), ['pH dan Debit diragukan']);
   assert.deepEqual(notes({ tss: 250, quality_flag: 'anomaly', quality_fields: ',cod,ph,' }), ['TSS di luar baku mutu', 'pH dan COD diragukan']);
   assert.deepEqual(notes({ quality_flag: 'anomaly' }), ['Semua nilai diragukan']);
   assert.deepEqual(notes({ ph: null, tss: null, op_status: -2 }), ['Kalibrasi']); // the old page called it "Valid" in Excel
@@ -173,7 +176,7 @@ test('the table names limits, marks values and spells the marks out', async () =
   assert.match(text(html), /Jam WITA .*TSS mg\/L batas 200 .*COD mg\/L batas 300/);
   assert.match(html, /bg-breach-soft[^>]*>250,00<\/span>(?:<!--.*?-->)*<span class="sr-only">, di luar baku mutu/);
   assert.match(html, /line-through[^>]*>0,00<\/span>(?:<!--.*?-->)*<span class="sr-only">, diragukan/);
-  assert.match(text(html), /Sensor COD gagal dibaca/);
+  assert.match(text(html), /Nilai COD tidak berubah/);
   assert.doesNotMatch(text(html), /Valid|Anomali|Bacaan/);
   const averaged = await render(HistoryTable, { rows: [{ ts: '2026-12-22T16:00:00', count: 1720, tss: 1 }], columns: ['tss'], interval: 'daily', timeZone: WITA, now: NOW });
   assert.match(text(averaged), /Tanggal .*Bacaan .*Rab, 23 Des 2026 .*1\.720/);

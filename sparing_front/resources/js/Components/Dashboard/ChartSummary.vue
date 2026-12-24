@@ -18,7 +18,7 @@ const formatValue = (value) => {
 };
 
 const fallbackStatus = {
-  no_flow: { label: 'Aliran Terhenti', reason: 'Debit berada pada kondisi tanpa aliran.', severity: 'warning', icon: '■' },
+  no_flow: { label: 'Tidak Ada Aliran', reason: 'Debit berada pada kondisi tanpa aliran.', severity: 'warning', icon: '■' },
   no_data: { label: 'Tidak Ada Data', reason: 'Belum ada pembacaan yang dapat digunakan.', severity: 'warning', icon: '○' },
   sensor_error: { label: 'Kesalahan Sensor', reason: 'Sensor membutuhkan pemeriksaan.', severity: 'critical', icon: '▲' },
   critical: { label: 'Kritis', reason: 'Nilai melewati batas bahaya.', severity: 'critical', icon: '▲' },
@@ -29,7 +29,8 @@ const fallbackStatus = {
 // The API often sends a machine code as status_reason (e.g. explicit_sensor_error);
 // operators should read a sentence, never the raw identifier.
 const REASON_TEXT = {
-  explicit_sensor_error: 'Logger melaporkan sensor error.',
+  explicit_sensor_error: 'Nilai ini diragukan. Rinciannya ada di catatan kejadian.',
+  still_value: 'Nilai tidak berubah terlalu lama. Periksa sensornya.',
   stale_measurement: 'Pembacaan terakhir sudah lama.',
   no_finite_measurement: 'Belum ada pembacaan yang valid.',
   quality_check_required: 'Perlu pemeriksaan kualitas data.',
@@ -67,8 +68,8 @@ const status = computed(() => {
 const availability = computed(() => typeof props.summary?.availability_pct === 'number' && Number.isFinite(props.summary.availability_pct)
   ? `${formatMeasurement(props.summary.availability_pct)}%` : null);
 const flowState = computed(() => ({
-  flowing: 'Aliran normal', low_flow: 'Aliran rendah', no_flow: 'Aliran terhenti',
-  no_data: 'Data aliran tidak tersedia', sensor_error: 'Sensor aliran bermasalah',
+  flowing: 'Aliran normal', low_flow: 'Aliran rendah', no_flow: 'Tidak ada aliran',
+  no_data: 'Data aliran tidak tersedia', sensor_error: 'Nilai Debit diragukan', still_value: 'Nilai Debit tidak berubah',
 })[props.summary?.flow_state] ?? null);
 const severityClass = computed(() => ({ critical: 'text-red-800 bg-red-50 border-red-200', warning: 'text-amber-900 bg-amber-50 border-amber-200', normal: 'text-emerald-800 bg-emerald-50 border-emerald-200' })[status.value.severity] ?? 'text-slate-700 bg-slate-50 border-slate-200');
 </script>

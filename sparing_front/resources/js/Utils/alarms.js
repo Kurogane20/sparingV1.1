@@ -28,7 +28,7 @@ export const kindLabel = (alert) => ALARM_KINDS.find((kind) => kind.key === alar
 
 const ANOMALY_TITLES = {
   implausible: (label) => `Nilai ${label} tidak wajar`,
-  flatline: (label) => `Sensor ${label} nyangkut`,
+  flatline: (label) => `Nilai ${label} tidak berubah`,
   spike: (label) => `Lonjakan ${label}`,
   drift: (label) => `Drift kalibrasi ${label}`,
 };

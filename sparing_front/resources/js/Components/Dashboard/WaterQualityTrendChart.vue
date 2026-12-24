@@ -172,7 +172,7 @@ const SEVERITY_FILL = { critical: '#B03030', warning: '#9A6B00' };
 function eventAnnotations(field) {
   return fieldEvents(field).flatMap((event) => {
     const focused = String(event.id) === String(props.focusedEventId);
-    return buildEventAnnotations({ events: [event] }).map(({ label: _label, ...annotation }) => ({
+    return buildEventAnnotations({ meta: safeSnapshot.value?.meta, events: [event] }).map(({ label: _label, ...annotation }) => ({
       ...annotation,
       id: event.id,
       seriesIndex: 0,

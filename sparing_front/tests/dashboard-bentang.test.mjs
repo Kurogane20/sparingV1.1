@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from '@vue/server-renderer';
-import { bandState, monthCompliance } from '../resources/js/Utils/dashboardStatus.js';
+import { bandState, errorCause, monthCompliance } from '../resources/js/Utils/dashboardStatus.js';
 
 process.env.BROWSERSLIST_IGNORE_OLD_DATA = 'true';
 process.env.VITE_DEBUG = 'false';
@@ -352,4 +352,18 @@ test('ParameterStrip shows an old reading greyed and unjudged, and names an op_s
   assert.match(content, /bacaan lama/);
   assert.match(content, /bukan pengukuran/);
   assert.doesNotMatch(content, /data diragukan/);
+});
+
+test('errorCause tells a value that stands still from one that cannot be', () => {
+  const marked = (over) => ({ quality_flag: 'sensor_error', ...over });
+  assert.equal(errorCause(marked({ ph: 7.86, quality_fields: ',ph,' }), 'ph'), 'still');
+  assert.equal(errorCause(marked({ ph: 13.2, quality_fields: ',ph,' }), 'ph'), 'implausible');
+  assert.equal(errorCause(marked({ debit: 0, quality_fields: ',debit,' }), 'debit'), 'no_flow');
+  assert.equal(errorCause(marked({ debit: 2.46, quality_fields: ',debit,' }), 'debit'), 'still');
+  // Not told by the row: several parameters, an old row-wide mark, a jump, no mark, no row.
+  assert.equal(errorCause(marked({ ph: 7.86, quality_fields: ',ph,debit,' }), 'ph'), '');
+  assert.equal(errorCause(marked({ ph: 7.86, quality_fields: null }), 'ph'), '');
+  assert.equal(errorCause({ ph: 9, quality_flag: 'anomaly', quality_fields: ',ph,' }, 'ph'), '');
+  assert.equal(errorCause({ ph: 7.86, quality_flag: null, quality_fields: null }, 'ph'), '');
+  assert.equal(errorCause(null, 'ph'), '');
 });

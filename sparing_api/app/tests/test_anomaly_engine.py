@@ -61,8 +61,8 @@ def test_flatline_stuck_value_over_window():
     start = datetime(2026, 6, 1, 0, 0, 0)
     # 9 identical readings, 2 min apart => spans 16 min (>= 15 min)
     samples = _series(start, 2, [7.2] * 9)
-    r = check_flatline(samples, "ph")
-    assert r is not None and r.anomaly_type == "flatline" and r.severity == "danger"
+    r = check_flatline(samples, "tss")
+    assert r is not None and r.anomaly_type == "flatline" and r.severity == "warning"
 
 
 def test_flatline_varying_values_not_flagged():

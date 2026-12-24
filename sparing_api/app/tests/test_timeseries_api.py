@@ -757,7 +757,7 @@ async def test_status_priority_handles_check_required_no_flow_and_normal(
     assert stats["ph"]["status_reason"] == "quality_check_required"
     assert stats["ph"]["status_severity"] == "warning"
     assert stats["debit"]["status"] == "no_flow"
-    assert stats["debit"]["status_label"] == "Aliran Terhenti"
+    assert stats["debit"]["status_label"] == "Tidak Ada Aliran"
     assert stats["debit"]["status_reason"] == "no_flow_threshold_violated"
     assert stats["debit"]["status_severity"] == "warning"
     assert stats["tss"]["status"] == "normal"

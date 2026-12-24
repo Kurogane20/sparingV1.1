@@ -53,6 +53,7 @@ test('titles say what is true: near, past, offline, logger, doubtful', () => {
   assert.equal(alarmTitle(OFFLINE), 'Data berhenti masuk');                                   // stored as "compliance"
   assert.equal(alarmTitle(LOGGER), 'Logger tidak terjangkau');
   assert.equal(alarmTitle(QUALITY), 'Nilai pH tidak wajar');
+  assert.equal(alarmTitle(alarm({ category: 'data_quality', field: 'ph', anomaly_type: 'flatline' })), 'Nilai pH tidak berubah');
   assert.equal(alarmTitle(alarm({ category: 'data_quality', anomaly_type: null })), 'Kualitas data TSS diragukan');
   assert.deepEqual([alarm(), OFFLINE, LOGGER, QUALITY].map(alarmKind), ['compliance', 'device', 'device', 'data_quality']);
 });
