@@ -232,7 +232,7 @@ async def test_a_core_sensor_without_a_value_says_so(db_session):
 
 @pytest.mark.anyio
 async def test_a_site_without_readings_has_no_rows(db_session):
-    assert await sensor_conditions(db_session, await _site(db_session), NOW) == {"note": None, "sensors": []}
+    assert await sensor_conditions(db_session, await _site(db_session), NOW) == {"why": None, "note": None, "sensors": []}
 
 
 @pytest.mark.anyio
