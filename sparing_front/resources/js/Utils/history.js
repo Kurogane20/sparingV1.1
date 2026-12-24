@@ -81,6 +81,7 @@ export function viewQuery(view) {
 
 const dayMs = (date) => Date.parse(`${date}T00:00:00Z`);
 export const addDays = (date, days) => new Date(dayMs(date) + days * DAY).toISOString().slice(0, 10);
+export const dayCount = ({ from, to }) => Math.round((dayMs(to) - dayMs(from)) / DAY) + 1;
 
 /** First and last calendar day (inclusive) of the view, today included. */
 export function periodDates(view, timeZone = DEFAULT_ZONE, now = Date.now()) {

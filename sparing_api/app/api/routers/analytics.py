@@ -1,6 +1,6 @@
 """Advanced analytics endpoints (audit Priority 2): data-gap detection and
 debit→volume integration. Read-only, limited to the account's sites."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -8,13 +8,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.api.deps import SiteScope, get_current_user, get_site_scope
+from app.api.routers.stats import READINGS_PER_SITE_PER_HOUR, expected_readings
 from app.models.models import Site, SensorData, LoggerStatus, LoggerEvent
 from app.utils.analytics_helpers import (
     find_data_gaps, integrate_volume, compute_stats, integrate_uptime,
 )
 from app.schemas.timeseries import TimeseriesResponse
+from app.utils.local_day import site_utc_offset
 from app.utils.monitoring_config import ALLOWED_FIELDS
+from app.utils.period_analysis import analyse_period
 from app.utils.quality import field_quality_ok
+from app.utils.time import as_utc
 from app.utils.timeseries_service import build_timeseries_response
 
 router = APIRouter()
@@ -28,6 +32,7 @@ LOGGER_DOWN_TYPES = {"stopped", "logger_down"}
 INTERNET_UP_TYPES = {"net_up"}
 INTERNET_DOWN_TYPES = {"net_down"}
 TIMESERIES_PRESETS = {"1h", "6h", "12h", "today", "24h", "7d"}
+MAX_PERIOD_DAYS = 92
 
 
 async def _resolve_site(db: AsyncSession, site_uid: str, scope: SiteScope) -> Site:
@@ -103,6 +108,37 @@ def _parse_range(date_from: datetime | None, date_to: datetime | None) -> tuple[
     if t_from > t_to:
         raise HTTPException(400, "date_from must not be after date_to")
     return t_from, t_to
+
+
+@router.get("/period")
+async def period_analysis(
+    site_uid: str,
+    date_from: datetime,
+    date_to: datetime,
+    db: AsyncSession = Depends(get_db),
+    scope: SiteScope = Depends(get_site_scope),
+):
+    """Every reading of the period in figures per parameter and per local hour,
+    next to the same stretch of the period before it (the Analisis page)."""
+    site = await _resolve_site(db, site_uid, scope)
+    since, end, now = as_utc(date_from), as_utc(date_to), datetime.now(timezone.utc)
+    if since >= end:
+        raise HTTPException(400, "date_from must be before date_to")
+    if end - since > timedelta(days=MAX_PERIOD_DAYS, hours=1):   # an hour for a change of clock
+        raise HTTPException(400, f"Periode paling lama {MAX_PERIOD_DAYS} hari")
+    until = min(end, now)
+    offset = site_utc_offset(site.timezone, since)
+    # A site cannot have missed readings from before it existed.
+    due_from = max(since, as_utc(site.created_at))
+    return {
+        "site_uid": site.uid,
+        "date_from": since,
+        "date_to": until,
+        "due_from": min(due_from, until),
+        "expected_per_hour": READINGS_PER_SITE_PER_HOUR,
+        "expected": expected_readings(due_from, until, max_hours=24 * (MAX_PERIOD_DAYS + 1)),
+        **await analyse_period(db, site, since, until, end - since, offset),
+    }
 
 
 @router.get("/gaps")
