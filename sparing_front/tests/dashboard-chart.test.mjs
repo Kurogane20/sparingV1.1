@@ -23,7 +23,6 @@ const virtualModules = {
   '@/Components/PageHeader.vue': '\0dashboard-test:page-header',
   '@/Components/SiteMap.vue': '\0dashboard-test:component',
   '@/Components/StatusBadge.vue': '\0dashboard-test:component',
-  '@/Components/DataTable.vue': '\0dashboard-test:component',
   '@/Components/Sparkline.vue': '\0dashboard-test:component',
   '@/Composables/useApi': '\0dashboard-test:api',
   '@/Composables/useAuth': '\0dashboard-test:auth',

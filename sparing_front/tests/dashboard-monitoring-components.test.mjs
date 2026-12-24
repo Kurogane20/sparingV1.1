@@ -47,12 +47,12 @@ test.before(async () => {
         if (id === 'vue3-apexcharts') return '\0component-test:apexchart';
         if (id === '@/Layouts/AppLayout.vue') return '\0component-test:layout';
         if (id === '@/Components/PageHeader.vue') return '\0component-test:page-header';
-        if (['@/Components/SiteMap.vue', '@/Components/StatusBadge.vue', '@/Components/DataTable.vue', '@/Components/Sparkline.vue'].includes(id)) return '\0component-test:component';
+        if (['@/Components/SiteMap.vue', '@/Components/StatusBadge.vue', '@/Components/Sparkline.vue'].includes(id)) return '\0component-test:component';
         if (id === '@/Composables/useApi') return '\0component-test:api';
         if (id === '@/Composables/useAuth') return '\0component-test:auth';
         if (normalized.endsWith('/resources/js/Layouts/AppLayout.vue')) return '\0component-test:layout';
         if (normalized.endsWith('/resources/js/Components/PageHeader.vue')) return '\0component-test:page-header';
-        if (['SiteMap.vue', 'StatusBadge.vue', 'DataTable.vue', 'Sparkline.vue'].some((name) => normalized.endsWith(`/resources/js/Components/${name}`))) return '\0component-test:component';
+        if (['SiteMap.vue', 'StatusBadge.vue', 'Sparkline.vue'].some((name) => normalized.endsWith(`/resources/js/Components/${name}`))) return '\0component-test:component';
         if (normalized.endsWith('/resources/js/Composables/useApi.js')) return '\0component-test:api';
         if (normalized.endsWith('/resources/js/Composables/useAuth.js')) return '\0component-test:auth';
         return null;
