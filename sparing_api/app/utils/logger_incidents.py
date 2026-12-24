@@ -22,7 +22,7 @@ from app.models.models import (Alert, DeviceRejection, LoggerEvent, LoggerIncide
                                LoggerStatus, SensorData, Site)
 from app.utils.logger_diagnosis import (ALIVE_ONLY_KINDS, CONCURRENT_WINDOW, DOWN_AFTER, EVIDENCE_SLACK,
                                         RECENT, SiteInputs, diagnose, heartbeat_alive, infer_cause,
-                                        is_unclean_start, iso, utc)
+                                        is_unclean_start, iso, unknown_row, utc)
 
 LOGGER_CATEGORY = "logger"
 DOWN_FIELD = "logger_down"
@@ -126,6 +126,15 @@ async def load_site_inputs(db: AsyncSession, now: datetime) -> list[SiteInputs]:
             created_at=utc(s.created_at),
         ))
     return out
+
+
+def diagnose_or_unknown(inp: SiteInputs, now: datetime) -> dict:
+    """The diagnosis of one site; one that fails must not hide the others."""
+    try:
+        return diagnose(inp, now)
+    except Exception:
+        applog.exception("logger diagnosis failed for %s", inp.uid)
+        return unknown_row(inp)
 
 
 async def open_incident(db: AsyncSession, site_id: int, kind: str, started_at: datetime,

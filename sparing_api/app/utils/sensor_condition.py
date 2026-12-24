@@ -47,14 +47,15 @@ async def _judge_value(db: AsyncSession, site_id: int, field: str, value: float,
 
 
 async def sensor_conditions(db: AsyncSession, site: Site, now: datetime) -> dict:
-    """{"note", "sensors"}: one row per sensor, those that need a look first, and why
-    nothing recent is known, once for all of them. No rows for a site without readings."""
+    """{"why", "note", "sensors"}: one row per sensor, those that need a look first, and why
+    nothing recent is known, once for all of them: the reason alone (why) and as the note
+    above the table. No rows for a site without readings."""
     now = as_utc(now)
     newest = (await db.execute(
         select(SensorData.ts, SensorData.op_status).where(SensorData.site_id == site.id)
         .order_by(SensorData.ts.desc()).limit(1))).first()
     if newest is None:
-        return {"note": None, "sensors": []}
+        return {"why": None, "note": None, "sensors": []}
     newest_ts = as_utc(newest.ts)
     logger = await db.scalar(select(LoggerStatus).where(LoggerStatus.site_id == site.id).limit(1))
     health = {row.field: row for row in await db.scalars(select(SensorHealth).where(SensorHealth.site_id == site.id))}
@@ -69,7 +70,7 @@ async def sensor_conditions(db: AsyncSession, site: Site, now: datetime) -> dict
     if alive and fail_since is not None and now - fail_since >= SENSOR_FAIL_AFTER:
         failing = {field for field in SENSOR_NAMES if getattr(logger, f"{field}_ok") is False}
 
-    note = None
+    why = None
     if silent:
         if alive:
             why = f"Logger hidup, tetapi datanya belum terkirim sejak {local_text(newest_ts, site.timezone, now)}"
@@ -77,7 +78,6 @@ async def sensor_conditions(db: AsyncSession, site: Site, now: datetime) -> dict
             why = f"Logger mati sejak {local_text(heartbeat, site.timezone, now)}"
         else:
             why = f"Tidak ada data sejak {local_text(newest_ts, site.timezone, now)}"
-        note = f"{why}. Yang tampil adalah bacaan terakhirnya."
 
     async def judge(field: str, value: float | None, ts: datetime | None) -> Verdict:
         if field in failing:
@@ -109,4 +109,5 @@ async def sensor_conditions(db: AsyncSession, site: Site, now: datetime) -> dict
         else:
             state, text, hint = await judge(field, value, ts)
         rows.append({"field": field, "state": state, "text": text, "hint": hint, "value": value, "ts": ts})
-    return {"note": note, "sensors": sorted(rows, key=lambda row: _ORDER[row["state"]])}
+    note = f"{why}. Yang tampil adalah bacaan terakhirnya." if why else None
+    return {"why": why, "note": note, "sensors": sorted(rows, key=lambda row: _ORDER[row["state"]])}

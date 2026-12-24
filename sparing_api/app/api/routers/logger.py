@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import SiteScope, get_current_user, get_site_scope, require_roles
 from app.core.db import get_db
-from app.core.logging import logger as applog
 from app.models.models import LoggerStatus, Site, User
 from app.schemas.logger import LoggerEventOut, LoggerStatusOut
 from app.utils.device_auth import verify_device_token
@@ -241,18 +240,11 @@ async def logger_diagnosis(
 ):
     """One row per active site in scope, worst first; content cut per role."""
     from app.utils import logger_diagnosis as rules
-    from app.utils.logger_incidents import load_site_inputs
+    from app.utils.logger_incidents import diagnose_or_unknown, load_site_inputs
 
     now = datetime.now(timezone.utc)
-    rows = []
-    for inp in await load_site_inputs(db, now):
-        if not scope.allows(inp.site_id):
-            continue
-        try:
-            rows.append(rules.cut_for_role(rules.diagnose(inp, now), user._role))
-        except Exception:
-            applog.exception("logger diagnosis failed for %s", inp.uid)
-            rows.append(rules.cut_for_role(rules.unknown_row(inp), user._role))
+    rows = [rules.cut_for_role(diagnose_or_unknown(inp, now), user._role)
+            for inp in await load_site_inputs(db, now) if scope.allows(inp.site_id)]
     rows.sort(key=rules.sort_key)
     return rows
 

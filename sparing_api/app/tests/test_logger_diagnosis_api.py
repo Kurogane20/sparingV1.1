@@ -69,17 +69,17 @@ async def test_a_viewer_without_sites_sees_nothing(client, db_session):
 
 @pytest.mark.anyio
 async def test_one_failing_site_does_not_break_the_list(client, db_session, monkeypatch):
-    from app.utils import logger_diagnosis
+    from app.utils import logger_incidents
     await _status(db_session, await _site(db_session, "GOOD"), minutes_ago=1)
     await _site(db_session, "BAD")
-    real = logger_diagnosis.diagnose
+    real = logger_incidents.diagnose
 
     def flaky(inp, now):
         if inp.uid == "BAD":
             raise RuntimeError("boom")
         return real(inp, now)
 
-    monkeypatch.setattr(logger_diagnosis, "diagnose", flaky)
+    monkeypatch.setattr(logger_incidents, "diagnose", flaky)
     rows = (await client.get("/logger/diagnosis", headers=await _login(client, db_session, "admin", "a@x.io"))).json()
     by_uid = {r["site_uid"]: r for r in rows}
     assert by_uid["BAD"]["state"] == "unknown" and by_uid["BAD"]["headline"] == "Diagnosis gagal dimuat."
