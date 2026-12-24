@@ -240,3 +240,48 @@ def test_every_route_checks_the_account_s_sites():
         if not admin_only and get_site_scope not in calls:
             open_routes |= {f"{method} {route.path}" for method in route.methods}
     assert open_routes == WITHOUT_SCOPE
+
+
+@pytest.mark.anyio
+async def test_a_reading_names_only_a_device_of_its_own_site(client, db_session, world):
+    """A foreign device id would show up in the other site's device health."""
+    _, headers = await _login(client, db_session, "operator", world["A"]["site"])
+    before = (await db_session.execute(select(func.count(SensorData.id)))).scalar_one()
+    for device_id in (world["B"]["device"], 999999):
+        res = await client.post("/ingest/state", headers=headers, json={
+            "site_uid": "A", "device_id": device_id, "ts": NOW.isoformat(), "ph": 7})
+        assert res.status_code == 400
+    assert (await db_session.execute(select(func.count(SensorData.id)))).scalar_one() == before
+    res = await client.post("/ingest/state", headers=headers, json={
+        "site_uid": "A", "device_id": world["A"]["device"], "ts": NOW.isoformat(), "ph": 7})
+    assert res.status_code == 200
+
+
+@pytest.mark.anyio
+async def test_device_health_ignores_readings_of_another_site(client, db_session, world):
+    db_session.add(SensorData(site_id=world["A"]["site"].id, device_id=world["B"]["device"], ts=NOW, ph=7))
+    await db_session.commit()
+    _, headers = await _login(client, db_session, "operator", world["B"]["site"])
+    health = (await client.get(f"/devices/{world['B']['device']}/health", headers=headers)).json()
+    assert health["data_count_24h"] == 1
+
+
+@pytest.mark.anyio
+async def test_a_changed_role_counts_at_once(client, db_session, world):
+    """The role comes from the account, not from a token issued before the change."""
+    user_id, headers = await _login(client, db_session, "admin")
+    assert len((await client.get("/sites", headers=headers)).json()) == 2
+    (await db_session.get(User, user_id)).role = "viewer"
+    await db_session.commit()
+    assert (await client.get("/sites", headers=headers)).json() == []
+    assert (await client.get("/admin/users", headers=headers)).status_code == 403
+    assert (await client.get("/auth/me", headers=headers)).json()["role"] == "viewer"
+
+
+@pytest.mark.anyio
+async def test_a_refresh_token_opens_nothing_but_a_refresh(client, db_session):
+    await _login(client, db_session, "admin", email="r@example.com")
+    tokens = (await client.post("/auth/login", json={"email": "r@example.com", "password": "Secret123"})).json()
+    res = await client.get("/auth/me", headers={"Authorization": f"Bearer {tokens['refresh_token']}"})
+    assert res.status_code == 401
+    assert (await client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]})).status_code == 200
