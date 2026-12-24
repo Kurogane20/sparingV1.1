@@ -199,6 +199,12 @@ const errorMessage = ref(null);
 const idleLogout   = typeof window !== 'undefined'
   && new URLSearchParams(window.location.search).get('reason') === 'idle';
 
+const SERVER_WORDS = {
+  401: 'Email atau password salah.',
+  403: 'Akun ini dinonaktifkan. Hubungi administrator.',
+  422: 'Periksa lagi penulisan email Anda.',
+  429: 'Terlalu banyak percobaan. Tunggu satu menit, lalu coba lagi.',
+};
 const handleLogin = async () => {
   isLoading.value    = true;
   errorMessage.value = null;
@@ -206,7 +212,7 @@ const handleLogin = async () => {
     await login(form.value);
     window.location.href = '/dashboard';
   } catch (error) {
-    errorMessage.value = error.response?.data?.detail || 'Email atau password salah. Silakan coba lagi.';
+    errorMessage.value = SERVER_WORDS[error.response?.status] ?? 'Belum bisa masuk. Periksa koneksi, lalu coba lagi.';
   } finally {
     isLoading.value = false;
   }

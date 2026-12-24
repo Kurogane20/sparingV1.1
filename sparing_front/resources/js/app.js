@@ -1,6 +1,7 @@
 import { createApp } from 'vue';
 import { createRouter, createWebHistory } from 'vue-router';
 import App from './App.vue';
+import { useAuth } from './Composables/useAuth';
 import { expireIdleSession } from './Utils/idleSession.js';
 import '../css/app.css';
 
@@ -107,8 +108,16 @@ const router = createRouter({
   ],
 });
 
+// Asked once per page load, before the first page: a role or site given or taken
+// away meanwhile counts from here on. A slow server does not hold the page up.
+let account = null;
+const accountReady = () => {
+  account ??= Promise.race([useAuth().refreshUser(), new Promise((resolve) => { setTimeout(resolve, 3000); })]);
+  return account;
+};
+
 // Navigation guard for authentication
-router.beforeEach((to, from, next) => {
+router.beforeEach(async (to, from, next) => {
   // A session left idle past the timeout (tab closed, reopened later) ends
   // before any page shows data. Open pages are watched by IdleLogout.
   if (expireIdleSession(localStorage, Date.now())) {
@@ -118,6 +127,7 @@ router.beforeEach((to, from, next) => {
 
   const token = localStorage.getItem('access_token');
   const requiresAuth = to.meta.requiresAuth;
+  if (requiresAuth && token) await accountReady();
 
   if (requiresAuth && !token) {
     // Redirect to login if not authenticated
@@ -127,13 +137,7 @@ router.beforeEach((to, from, next) => {
     next('/dashboard');
   } else if (to.meta.requiresAdmin) {
     // Admin-only routes (e.g. Command Center, Users): non-admins bounce home.
-    let role = null;
-    try { role = JSON.parse(localStorage.getItem('user') || '{}')?.role; } catch (e) { role = null; }
-    if (role === 'admin') {
-      next();
-    } else {
-      next('/dashboard');
-    }
+    next(useAuth().isAdmin.value ? undefined : '/dashboard');
   } else {
     next();
   }

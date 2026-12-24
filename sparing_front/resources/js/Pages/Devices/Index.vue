@@ -68,7 +68,7 @@ import SiteRows from '@/Components/Equipment/SiteRows.vue';
 import { useApi } from '@/Composables/useApi';
 import { useAuth } from '@/Composables/useAuth';
 import { useConfirm } from '@/Composables/useConfirm';
-import { useSitePanel } from '@/Composables/useSitePanel';
+import { useSidePanel } from '@/Composables/useSidePanel';
 import { useToast } from '@/Composables/useToast';
 import { bareSensor, buildSites, rowDomId, thingLabel } from '@/Utils/equipment.js';
 import logger from '@/Utils/logger';
@@ -95,8 +95,8 @@ function endForms() {
   saveError.value = '';
   registered = {};
 }
-const { panel, dirty, selected, tab, leave, mayLeave, show, select, setTab, close } = useSitePanel({
-  sites, tabs: ref(TABS), endForms, rowId: rowDomId,
+const { panel, dirty, selected, tab, leave, mayLeave, show, select, setTab, close } = useSidePanel({
+  items: sites, tabs: ref(TABS), endForms, rowId: rowDomId,
 });
 
 async function load() {

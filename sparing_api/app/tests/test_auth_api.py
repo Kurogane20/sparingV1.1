@@ -2,7 +2,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models.models import User
-from app.core.security import create_jwt, decode_jwt, hash_password
+from app.core.security import create_jwt, decode_jwt, hash_password, password_mark
 
 
 async def _make_user(db, email="op@example.com", password="Secret123", role="operator"):
@@ -102,7 +102,7 @@ async def test_refresh_keeps_the_session_expiry_from_login(client, db_session):
         select(User).where(User.email == "expiry@example.com")
     )).scalar_one()
     refresh_token, _, session_end = create_jwt(
-        user.email, user.role, user.id, expires_minutes=10, token_type="refresh"
+        user.email, user.role, user.id, mark=password_mark(user.password_hash), expires_minutes=10, token_type="refresh"
     )
 
     res = await client.post("/auth/refresh", json={"refresh_token": refresh_token})

@@ -93,7 +93,7 @@ import SitePanel from '@/Components/Sites/SitePanel.vue';
 import { useApi } from '@/Composables/useApi';
 import { useAuth } from '@/Composables/useAuth';
 import { useConfirm } from '@/Composables/useConfirm';
-import { useSitePanel } from '@/Composables/useSitePanel';
+import { useSidePanel } from '@/Composables/useSidePanel';
 import { useToast } from '@/Composables/useToast';
 import { hasPoint, rowDomId, sortSites } from '@/Utils/sites.js';
 import logger from '@/Utils/logger';
@@ -125,8 +125,8 @@ function endForms() {
   editing.value = false;
   saveError.value = '';
 }
-const { panel, dirty, selected, tab, leave, mayLeave, show, select, setTab, close } = useSitePanel({
-  sites, tabs, endForms, extra: () => (adding.value ? 'new' : ''), rowId: rowDomId,
+const { panel, dirty, selected, tab, leave, mayLeave, show, select, setTab, close } = useSidePanel({
+  items: sites, tabs, endForms, extra: () => (adding.value ? 'new' : ''), rowId: rowDomId,
 });
 const unplaced = computed(() => sites.value.filter((site) => !hasPoint(site)));
 const countText = computed(() => {

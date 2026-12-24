@@ -113,6 +113,7 @@ export function useApi() {
   const login = (credentials) => request('POST', '/auth/login', credentials);
   const logout = () => request('POST', '/auth/logout');
   const refreshToken = (token) => request('POST', '/auth/refresh', refreshRequestBody(token));
+  const getMe = () => request('GET', '/auth/me');
   const updateProfile = (data) => request('PATCH', '/auth/profile', data);
   const changePassword = (data) => request('POST', '/auth/change-password', data);
 
@@ -152,62 +153,10 @@ export function useApi() {
     });
 
   // Admin endpoints
-  const registerUser = (data) => request('POST', '/auth/register', data);
   const getUsers = () => request('GET', '/admin/users');
+  const createUser = (data) => request('POST', '/admin/users', data);
   const updateUser = (userId, data) => request('PATCH', `/admin/users/${userId}`, data);
   const deleteUser = (userId) => request('DELETE', `/admin/users/${userId}`);
-
-  // Viewer-Sites Management (according to API.md)
-  const getViewerSites = () => request('GET', '/admin/viewer-sites');
-
-  const assignViewerToSite = (userId, siteUid) =>
-    request('POST', '/admin/viewer-sites', { user_id: userId, site_uid: siteUid });
-
-  const unassignViewerFromSite = (userId, siteUid) =>
-    request('DELETE', '/admin/viewer-sites', { user_id: userId, site_uid: siteUid });
-
-  // Update user sites - use the correct viewer-sites endpoints
-  const updateUserSites = async (userId, siteUids) => {
-    try {
-      // First, get current assignments for this user
-      const currentAssignments = await getViewerSites();
-
-      // Extract site UIDs currently assigned to this user
-      let userCurrentSites = [];
-      if (currentAssignments && currentAssignments.viewer_sites) {
-        userCurrentSites = currentAssignments.viewer_sites
-          .filter(vs => vs.user_id === userId)
-          .map(vs => vs.site_uid || vs.site_id);
-      }
-
-      logger.log('Current sites for user:', userCurrentSites);
-      logger.log('New sites to assign:', siteUids);
-
-      // Determine which sites to add and which to remove
-      const sitesToAdd = siteUids.filter(uid => !userCurrentSites.includes(uid));
-      const sitesToRemove = userCurrentSites.filter(uid => !siteUids.includes(uid));
-
-      logger.log('Sites to add:', sitesToAdd);
-      logger.log('Sites to remove:', sitesToRemove);
-
-      // Remove unassigned sites
-      for (const siteUid of sitesToRemove) {
-        logger.log(`Removing site ${siteUid} from user ${userId}`);
-        await unassignViewerFromSite(userId, siteUid);
-      }
-
-      // Add new sites
-      for (const siteUid of sitesToAdd) {
-        logger.log(`Adding site ${siteUid} to user ${userId}`);
-        await assignViewerToSite(userId, siteUid);
-      }
-
-      return { success: true, added: sitesToAdd.length, removed: sitesToRemove.length };
-    } catch (error) {
-      logger.error('Failed to update user sites:', error);
-      throw error;
-    }
-  };
 
   // Alert rules endpoints
   const getAlertRules = (siteUid) => request('GET', '/alert-rules', null, { params: { site_uid: siteUid } });
@@ -256,6 +205,7 @@ export function useApi() {
     login,
     logout,
     refreshToken,
+    getMe,
     updateProfile,
     changePassword,
     // Health
@@ -281,14 +231,10 @@ export function useApi() {
     getLatestData,
     getDashboardTimeseries,
     // Admin
-    registerUser,
     getUsers,
+    createUser,
     updateUser,
     deleteUser,
-    getViewerSites,
-    assignViewerToSite,
-    unassignViewerFromSite,
-    updateUserSites,
     // Alert Rules
     getAlertRules,
     createAlertRule,
