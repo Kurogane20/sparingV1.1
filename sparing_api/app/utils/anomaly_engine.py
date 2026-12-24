@@ -12,6 +12,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import logger
 from app.utils.quality import field_flag_token
+from app.utils.still_value import is_no_flow, minutes_between, still_limit_minutes, still_sentence, still_since, value_runs
 from app.utils.time import as_utc as _as_utc
 
 
@@ -36,12 +37,10 @@ PLAUSIBLE_RANGES = {
 
 SEVERITY_BY_TYPE = {
     "implausible": "danger",
-    "flatline":    "danger",
+    "flatline":    "warning",
     "spike":       "warning",
     "drift":       "warning",
 }
-
-FLATLINE_MIN_MINUTES = 15
 
 SPIKE_WINDOW_MINUTES = 120
 SPIKE_K = 5.0
@@ -90,31 +89,27 @@ def check_implausible(field: str, value) -> AnomalyResult | None:
     return None
 
 
+def flatline_result(field: str, value: float, start: datetime, end: datetime) -> AnomalyResult | None:
+    """The value stood still from start to end: longer than its parameter may?"""
+    minutes = minutes_between(start, end)
+    if is_no_flow(field, value) or minutes < still_limit_minutes(field):
+        return None
+    return AnomalyResult("flatline", SEVERITY_BY_TYPE["flatline"], still_sentence(field, value, minutes))
+
+
 def check_flatline(samples: list, field: str) -> AnomalyResult | None:
     """samples: list of (ts, value) sorted ascending. Flag if the MOST RECENT
-    readings are stuck at one identical value for at least FLATLINE_MIN_MINUTES.
+    readings are stuck at one identical value for longer than the parameter may.
 
     Anchored to the newest reading and measured as a run (not "every sample in
     a fixed window is identical") so it works regardless of reading spacing —
     a 2-min cadence made a fixed 15-min window span only ~14 min and never
     fire."""
-    pts = [(ts, v) for ts, v in samples if v is not None]
-    if len(pts) < 2:
+    runs = value_runs([(ts, v) for ts, v in samples if v is not None])
+    if not runs:
         return None
-    latest_ts, latest_val = pts[-1]
-    run_start_ts = latest_ts
-    for ts, v in reversed(pts):
-        if v != latest_val:
-            break
-        run_start_ts = ts
-    span_min = (latest_ts - run_start_ts).total_seconds() / 60.0
-    if span_min >= FLATLINE_MIN_MINUTES:
-        return AnomalyResult(
-            "flatline",
-            SEVERITY_BY_TYPE["flatline"],
-            f"Sensor {field} nyangkut di nilai {latest_val} selama {int(span_min)} menit",
-        )
-    return None
+    start, end, value = runs[-1]
+    return flatline_result(field, value, start, end)
 
 
 def _mad(values: list) -> float:
@@ -472,10 +467,14 @@ async def detect_realtime(site_id: int, site_uid: str, device_uid, readings: lis
                             field,
                         )
 
-                # Flatline: check_flatline finds the recent identical run itself,
-                # so pass the full window (filtering to 15 min here would cap the
-                # measurable run below the 15-min threshold at a 2-min cadence).
-                flat_result = check_flatline(samples, field)
+                # Flatline: the run the newest reading belongs to. If it fills the
+                # whole window it started earlier, so its start is looked up.
+                flat_result = None
+                if samples:
+                    start, end, still_value = value_runs(samples)[-1]
+                    if start == samples[0][0] and not is_no_flow(field, still_value):
+                        start = await still_since(db, site_id, field, still_value, start)
+                    flat_result = flatline_result(field, still_value, start, end)
                 if flat_result is not None:
                     if update_alerts:
                         await _maybe_create_alert(db, site_id, device_uid, field, newest_val, flat_result, newest_ts)
