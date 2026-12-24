@@ -64,6 +64,8 @@ export default {
         'sidebar-deep': 'linear-gradient(180deg, #0B2F36 0%, #0A2A31 45%, #06191E 100%)',
         'nav-active':   'linear-gradient(90deg, #14706F 0%, #1C7F7D 100%)',
         'band-deep':    'radial-gradient(90% 150% at 100% 0%, #1C7F71 0%, rgba(28,127,113,0) 70%), linear-gradient(100deg, #0B3B3D 0%, #0E4B49 60%, #0F5650 100%)',
+        // The same band where it stands upright: beside the login form.
+        'band-tall':    'radial-gradient(130% 75% at 100% 0%, #1C7F71 0%, rgba(28,127,113,0) 75%), linear-gradient(165deg, #0B3B3D 0%, #0E4B49 60%, #0F5650 100%)',
         'band-breach':  'radial-gradient(90% 150% at 100% 0%, #93401F 0%, rgba(147,64,31,0) 70%), linear-gradient(100deg, #5F2213 0%, #7A2E1A 100%)',
       },
       boxShadow: {

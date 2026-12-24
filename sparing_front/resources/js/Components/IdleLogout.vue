@@ -7,20 +7,20 @@
     aria-labelledby="idle-logout-title"
     aria-describedby="idle-logout-desc"
   >
-    <div class="bg-white rounded-lg border border-[#D7E0E1] w-full max-w-sm p-5">
+    <div class="w-full max-w-sm rounded-xl border border-[#DCE6E6] bg-white p-5 shadow-card-md">
       <h3 id="idle-logout-title" class="text-[15px] font-bold text-ink mb-1">Sesi akan berakhir</h3>
-      <p id="idle-logout-desc" class="text-[12.5px] text-[#617377]">
+      <p id="idle-logout-desc" class="text-[13px] text-muted">
         Tidak ada aktivitas selama hampir 30 menit. Anda akan keluar otomatis dalam
         <span class="font-semibold text-ink tabular-nums">{{ secondsLeft }} detik</span>.
       </p>
       <div class="flex justify-end gap-2 mt-4">
-        <button type="button" class="px-3 py-2 rounded-md border border-[#C4D1D3] text-sm" @click="endSession(null)">
+        <button type="button" class="min-h-[40px] rounded-lg border border-[#DCE6E6] bg-white px-4 text-[13px] font-semibold text-ink hover:border-[#A9C4C5] hover:bg-[#F7FAFA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" @click="endSession(null)">
           Keluar sekarang
         </button>
         <button
           ref="stayButton"
           type="button"
-          class="px-3 py-2 rounded-md text-sm text-white bg-primary hover:bg-primary-dark"
+          class="min-h-[40px] rounded-lg bg-primary px-4 text-[13px] font-semibold text-white hover:bg-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           @click="stay"
         >
           Tetap masuk
