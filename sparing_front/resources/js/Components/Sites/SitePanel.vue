@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue';
+import PanelTabs from '@/Components/PanelTabs.vue';
 import SiteMap from '@/Components/SiteMap.vue';
 import SidePanel from '@/Components/SidePanel.vue';
 import LoggerKey from '@/Components/Sites/LoggerKey.vue';
@@ -37,7 +38,6 @@ const LINKS = [
   { path: '/reports', label: 'Laporan', key: 'site' }, { path: '/loggers', label: 'Logger', key: 'logger' },
 ];
 const links = computed(() => LINKS.filter((link) => props.site.is_active || link.path !== '/loggers'));
-const tabId = (key) => `site-tab-${key}`;
 </script>
 
 <template>
@@ -49,24 +49,11 @@ const tabId = (key) => `site-tab-${key}`;
     :label="`Rincian lokasi ${site.name}`"
     :close-label="`Tutup rincian ${site.name}`"
     back="Lokasi"
-    :body-attrs="{ id: 'site-tabpanel', role: 'tabpanel', 'aria-labelledby': tabId(tab) }"
+    :body-attrs="{ id: 'site-tabpanel', role: 'tabpanel', 'aria-labelledby': `site-tab-${tab}` }"
     @close="emit('close')"
   >
     <template #tabs>
-      <div class="mt-2 flex gap-1 overflow-x-auto" role="tablist" :aria-label="`Bagian rincian ${site.name}`">
-        <button
-          v-for="item in tabs"
-          :id="tabId(item.key)"
-          :key="item.key"
-          type="button"
-          role="tab"
-          class="min-h-[40px] shrink-0 border-b-2 px-3 text-[13px] font-semibold"
-          :class="tab === item.key ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-ink'"
-          :aria-selected="tab === item.key ? 'true' : 'false'"
-          aria-controls="site-tabpanel"
-          @click="emit('update:tab', item.key)"
-        >{{ item.label }}</button>
-      </div>
+      <PanelTabs name="site" :tabs="tabs" :tab="tab" :label="`Bagian rincian ${site.name}`" @update:tab="(name) => emit('update:tab', name)" />
     </template>
 
     <SiteLimits v-if="tab === 'baku-mutu'" :site="site" :can-edit="canEdit" @dirty="(value) => emit('dirty', value)" />
