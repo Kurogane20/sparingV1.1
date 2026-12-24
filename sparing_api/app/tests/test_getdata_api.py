@@ -148,7 +148,7 @@ async def test_getdata_anomaly_provenance_flows_into_exact_timeseries_semantics(
         name="Integration Operator",
         email="getdata-timeseries@example.com",
         password_hash=hash_password("Secret123"),
-        role="operator",
+        role="admin",
         is_active=True,
     )
     db_session.add(user)
@@ -248,7 +248,7 @@ async def test_getdata_keeps_row_quality_sensor_error_when_later_field_spike_sha
         name="Precedence Operator",
         email="getdata-precedence@example.com",
         password_hash=hash_password("Secret123"),
-        role="operator",
+        role="admin",
         is_active=True,
     )
     db_session.add(user)

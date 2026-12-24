@@ -17,7 +17,7 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
-    viewer_sites: Mapped[list["ViewerSite"]] = relationship(back_populates="user")
+    viewer_sites: Mapped[list["ViewerSite"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
 class Site(Base):
     __tablename__ = "sites"

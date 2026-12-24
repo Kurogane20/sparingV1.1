@@ -6,7 +6,7 @@ from sqlalchemy import case, select, func, or_
 from datetime import datetime, timezone, date
 
 from app.core.db import get_db
-from app.api.deps import get_current_user, get_viewer_site_uids
+from app.api.deps import SiteScope, get_current_user, get_site_scope
 from app.models.models import Site, SensorData, AlertRule
 from app.schemas.report import (
     ReportOut, ReportSummaryOut, ParameterReportOut, DailySummaryOut,
@@ -42,13 +42,12 @@ async def generate_report(
     period_to: str = Query(..., description="YYYY-MM-DD"),
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     site = (await db.execute(select(Site).where(Site.uid == site_uid))).scalar_one_or_none()
     if not site:
         raise HTTPException(404, "Site not found")
-    if viewer_uids and site_uid not in viewer_uids:
-        raise HTTPException(403, "Forbidden")
+    scope.check(site.id)
 
     try:
         from_date = date.fromisoformat(period_from)

@@ -1,5 +1,5 @@
 """Advanced analytics endpoints (audit Priority 2): data-gap detection and
-debit→volume integration. Read-only, viewer-scoped."""
+debit→volume integration. Read-only, limited to the account's sites."""
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
-from app.api.deps import get_current_user, get_viewer_site_uids
+from app.api.deps import SiteScope, get_current_user, get_site_scope
 from app.models.models import Site, SensorData, LoggerStatus, LoggerEvent
 from app.utils.analytics_helpers import (
     find_data_gaps, integrate_volume, compute_stats, integrate_uptime,
@@ -30,12 +30,11 @@ INTERNET_DOWN_TYPES = {"net_down"}
 TIMESERIES_PRESETS = {"1h", "6h", "12h", "today", "24h", "7d"}
 
 
-async def _resolve_site(db: AsyncSession, site_uid: str, viewer_uids: list[str]) -> Site:
+async def _resolve_site(db: AsyncSession, site_uid: str, scope: SiteScope) -> Site:
     site = (await db.execute(select(Site).where(Site.uid == site_uid))).scalar_one_or_none()
     if not site:
         raise HTTPException(404, "Site not found")
-    if viewer_uids and site_uid not in viewer_uids:
-        raise HTTPException(403, "Forbidden")
+    scope.check(site.id)
     return site
 
 
@@ -49,7 +48,7 @@ async def timeseries(
     max_points: int | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     if preset is not None and preset not in TIMESERIES_PRESETS:
         raise HTTPException(400, "invalid_preset")
@@ -75,9 +74,7 @@ async def timeseries(
     if not requested_fields or any(field not in ALLOWED_FIELDS for field in requested_fields):
         raise HTTPException(400, "invalid_fields")
 
-    site = await _resolve_site(db, site_uid, [])
-    if user._role == "viewer" and site_uid not in viewer_uids:
-        raise HTTPException(403, "Forbidden")
+    site = await _resolve_site(db, site_uid, scope)
     try:
         return await build_timeseries_response(
             db,
@@ -116,11 +113,11 @@ async def data_gaps(
     interval_seconds: int = Query(default=DEFAULT_INTERVAL_SECONDS, ge=1, le=86400),
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     """Missing-data gaps for a site in the range. Counts only real measurements
     (op_status rows are transmitted markers, not readings)."""
-    site = await _resolve_site(db, site_uid, viewer_uids)
+    site = await _resolve_site(db, site_uid, scope)
     t_from, t_to = _parse_range(date_from, date_to)
 
     rows = (await db.execute(
@@ -152,12 +149,12 @@ async def total_volume(
     max_gap_minutes: float = Query(default=15.0, gt=0, le=1440),
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     """Total discharged volume from the debit series (L/min → litres), integrated
     trapezoidally. Offline stretches longer than max_gap_minutes are not
     integrated across (no invented volume)."""
-    site = await _resolve_site(db, site_uid, viewer_uids)
+    site = await _resolve_site(db, site_uid, scope)
     t_from, t_to = _parse_range(date_from, date_to)
 
     rows = (await db.execute(
@@ -187,12 +184,12 @@ async def statistics(
     date_to: datetime | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     """#18: full-range statistics (median/P95/P99/std) per parameter, computed over
     EVERY reading in the window — not a client-side chart sample. Excludes anomaly-
     flagged and operational-status rows so aggregates reflect valid measurements."""
-    site = await _resolve_site(db, site_uid, viewer_uids)
+    site = await _resolve_site(db, site_uid, scope)
     t_from, t_to = _parse_range(date_from, date_to)
 
     fields = {}
@@ -254,11 +251,11 @@ async def availability(
     date_to: datetime | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     """#20: logger & internet availability% over the window, reconstructed from
     logger_events transitions (distinct from data completeness)."""
-    site = await _resolve_site(db, site_uid, viewer_uids)
+    site = await _resolve_site(db, site_uid, scope)
     t_from, t_to = _parse_range(date_from, date_to)
 
     logger_up = await _uptime_pct(db, site.id, t_from, t_to, LOGGER_UP_TYPES, LOGGER_DOWN_TYPES)
@@ -281,13 +278,13 @@ async def transmission(
     date_to: datetime | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     """#21: transmission summary. We store send FAILURES (send_fail events) plus the
     latest snapshot, but not historical success counts — so estimated_success_rate
     is an ESTIMATE against the expected send cadence and is labelled as such."""
     from sqlalchemy import func
-    site = await _resolve_site(db, site_uid, viewer_uids)
+    site = await _resolve_site(db, site_uid, scope)
     t_from, t_to = _parse_range(date_from, date_to)
 
     failures = (await db.execute(

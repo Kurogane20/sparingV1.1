@@ -6,7 +6,7 @@ from app.core.db import get_db
 from app.core.security import hash_password, verify_password, create_jwt, decode_jwt
 from app.models.models import User, ViewerSite, Site, AuthTokenBlacklist
 from app.schemas.auth import LoginIn, RefreshIn, RegisterIn, TokenOut, UserOut
-from app.api.deps import get_current_user, get_current_token, require_roles
+from app.api.deps import SiteScope, get_current_user, get_current_token, get_site_scope, require_roles
 from datetime import datetime, timezone
 
 router = APIRouter()
@@ -42,15 +42,14 @@ async def login(data: LoginIn, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/me", response_model=UserOut)
-async def me(user: User = Depends(get_current_user)):
-    """Get current authenticated user info."""
-    site_uids = user._site_uids if user._role == "viewer" else []
+async def me(user: User = Depends(get_current_user), scope: SiteScope = Depends(get_site_scope)):
+    """Get current authenticated user info. `site_uids` is empty for an admin, who sees every site."""
     return {
         "id": user.id,
         "name": user.name,
         "email": user.email,
         "role": user._role,
-        "site_uids": site_uids,
+        "site_uids": sorted((scope.sites or {}).values()),
     }
 
 

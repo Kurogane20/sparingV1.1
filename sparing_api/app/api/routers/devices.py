@@ -3,12 +3,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_, and_
 from datetime import datetime, timezone, timedelta
 from app.core.db import get_db
-from app.api.deps import require_roles, get_viewer_site_uids, get_current_user
+from app.api.deps import SiteScope, get_current_user, get_site_scope, require_roles
 from app.models.models import Site, SensorDevice, SensorData, MaintenanceLog, User
 from app.schemas.device import DeviceCreate, DeviceUpdate, DeviceOut, MaintenanceLogCreate, MaintenanceLogOut, DeviceHealthOut
 from app.utils.device_health import compute_health_status
 
 router = APIRouter()
+
+
+async def _get_device(id: int, db: AsyncSession, scope: SiteScope) -> SensorDevice:
+    device = (await db.execute(select(SensorDevice).where(SensorDevice.id == id))).scalar_one_or_none()
+    if not device:
+        raise HTTPException(404, "Not found")
+    scope.check(device.site_id)
+    return device
 
 
 def _device_data_filter(d: "SensorDevice"):
@@ -28,26 +36,26 @@ def _device_data_filter(d: "SensorDevice"):
     return or_(*conditions)
 
 @router.post("", dependencies=[Depends(require_roles("admin","operator"))])
-async def create_device(data: DeviceCreate, db: AsyncSession = Depends(get_db)):
+async def create_device(data: DeviceCreate, db: AsyncSession = Depends(get_db),
+                        scope: SiteScope = Depends(get_site_scope)):
     res = await db.execute(select(Site).where(Site.uid==data.site_uid))
     site = res.scalar_one_or_none()
     if not site:
         raise HTTPException(400, "Invalid site_uid")
+    scope.check(site.id)
     d = SensorDevice(site_id=site.id, name=data.name, modbus_addr=data.modbus_addr, model=data.model, serial_no=data.serial_no, is_active=data.is_active)
     db.add(d); await db.commit(); await db.refresh(d)
     return {"ok": True, "id": d.id}
 
 @router.get("", response_model=list[DeviceOut])
-async def list_devices(site_uid: str | None = None, db: AsyncSession = Depends(get_db), viewer_uids: list[str] = Depends(get_viewer_site_uids)):
-    stmt = select(SensorDevice)
+async def list_devices(site_uid: str | None = None, db: AsyncSession = Depends(get_db), scope: SiteScope = Depends(get_site_scope)):
+    stmt = select(SensorDevice).where(scope.only(SensorDevice.site_id))
     if site_uid:
         res = await db.execute(select(Site).where(Site.uid==site_uid))
         site = res.scalar_one_or_none()
         if not site:
             return []
         stmt = stmt.where(SensorDevice.site_id==site.id)
-        if viewer_uids and site_uid not in viewer_uids:
-            return []
     res = await db.execute(stmt.order_by(SensorDevice.id.desc()))
     out = []
     for d in res.scalars().all():
@@ -68,23 +76,14 @@ async def list_devices(site_uid: str | None = None, db: AsyncSession = Depends(g
     return out
 
 @router.get("/{id}", response_model=DeviceOut)
-async def get_device(id: int, db: AsyncSession = Depends(get_db), viewer_uids: list[str] = Depends(get_viewer_site_uids)):
-    res = await db.execute(select(SensorDevice).where(SensorDevice.id==id))
-    d = res.scalar_one_or_none()
-    if not d:
-        raise HTTPException(404, "Not found")
-    if viewer_uids:
-        site = (await db.execute(select(Site).where(Site.id==d.site_id))).scalar_one_or_none()
-        if site and site.uid not in viewer_uids:
-            raise HTTPException(403, "Forbidden")
+async def get_device(id: int, db: AsyncSession = Depends(get_db), scope: SiteScope = Depends(get_site_scope)):
+    d = await _get_device(id, db, scope)
     return DeviceOut(id=d.id, site_id=d.site_id, name=d.name, modbus_addr=d.modbus_addr, model=d.model, serial_no=d.serial_no, is_active=d.is_active)
 
 @router.patch("/{id}", dependencies=[Depends(require_roles("admin","operator"))])
-async def update_device(id: int, data: DeviceUpdate, db: AsyncSession = Depends(get_db)):
-    res = await db.execute(select(SensorDevice).where(SensorDevice.id==id))
-    d = res.scalar_one_or_none()
-    if not d:
-        raise HTTPException(404, "Not found")
+async def update_device(id: int, data: DeviceUpdate, db: AsyncSession = Depends(get_db),
+                        scope: SiteScope = Depends(get_site_scope)):
+    d = await _get_device(id, db, scope)
     for k,v in data.model_dump(exclude_unset=True).items():
         setattr(d, k, v)
     await db.commit()
@@ -108,16 +107,9 @@ async def get_device_health(
     id: int,
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
-    d = (await db.execute(select(SensorDevice).where(SensorDevice.id == id))).scalar_one_or_none()
-    if not d:
-        raise HTTPException(404, "Not found")
-
-    if viewer_uids:
-        _site = (await db.execute(select(Site).where(Site.id == d.site_id))).scalar_one_or_none()
-        if _site and _site.uid not in viewer_uids:
-            raise HTTPException(403, "Forbidden")
+    d = await _get_device(id, db, scope)
 
     now = datetime.now(timezone.utc)
     cutoff_24h = now - timedelta(hours=24)
@@ -208,16 +200,9 @@ async def list_maintenance_logs(
     id: int,
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
-    d = (await db.execute(select(SensorDevice).where(SensorDevice.id == id))).scalar_one_or_none()
-    if not d:
-        raise HTTPException(404, "Not found")
-
-    if viewer_uids:
-        _site = (await db.execute(select(Site).where(Site.id == d.site_id))).scalar_one_or_none()
-        if _site and _site.uid not in viewer_uids:
-            raise HTTPException(403, "Forbidden")
+    await _get_device(id, db, scope)
 
     result = await db.execute(
         select(MaintenanceLog, User.name.label("performer_name"))
@@ -253,10 +238,9 @@ async def add_maintenance_log(
     data: MaintenanceLogCreate,
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
+    scope: SiteScope = Depends(get_site_scope),
 ):
-    d = (await db.execute(select(SensorDevice).where(SensorDevice.id == id))).scalar_one_or_none()
-    if not d:
-        raise HTTPException(404, "Not found")
+    await _get_device(id, db, scope)
 
     # Derive the offset from before/after when the caller didn't supply one.
     offset = data.offset
@@ -304,7 +288,9 @@ async def delete_maintenance_log(
     id: int,
     log_id: int,
     db: AsyncSession = Depends(get_db),
+    scope: SiteScope = Depends(get_site_scope),
 ):
+    await _get_device(id, db, scope)
     log = (await db.execute(
         select(MaintenanceLog).where(
             MaintenanceLog.id == log_id,

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from app.core.db import get_db
-from app.api.deps import get_current_user, get_viewer_site_uids, require_roles
+from app.api.deps import SiteScope, get_site_scope, require_roles
 from app.models.models import Alert, Site, User
 from app.schemas.alert import AlertOut, AlertCountOut, AlertActionIn
 
@@ -60,12 +60,18 @@ async def _alerts_out(alerts: list[Alert], db: AsyncSession) -> list[AlertOut]:
     return out
 
 
-async def _open_alert(alert_id: int, db: AsyncSession) -> Alert:
+async def _get_alert(alert_id: int, db: AsyncSession, scope: SiteScope) -> Alert:
+    """Alerts of other sites do not exist for this account."""
+    alert = (await db.execute(select(Alert).where(Alert.id == alert_id))).scalar_one_or_none()
+    if not alert or not scope.allows(alert.site_id):
+        raise HTTPException(404, "Alert not found")
+    return alert
+
+
+async def _open_alert(alert_id: int, db: AsyncSession, scope: SiteScope) -> Alert:
     """The alert to act on. One that already ended (often on its own, while the
     page still showed it as active) stays as it was closed."""
-    alert = (await db.execute(select(Alert).where(Alert.id == alert_id))).scalar_one_or_none()
-    if not alert:
-        raise HTTPException(404, "Alert not found")
+    alert = await _get_alert(alert_id, db, scope)
     if alert.status == "resolved":
         raise HTTPException(409, "Alarm ini sudah selesai.")
     return alert
@@ -76,20 +82,9 @@ async def get_alert_count(
     status: str = Query(default="active"),
     site_uid: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
-    stmt = select(func.count(Alert.id)).where(Alert.status == status)
-    if user._role == "viewer":
-        if not viewer_uids:
-            return AlertCountOut(count=0)
-        if site_uid and site_uid not in viewer_uids:
-            return AlertCountOut(count=0)
-        site_ids_result = await db.execute(
-            select(Site.id).where(Site.uid.in_(viewer_uids))
-        )
-        site_ids = list(site_ids_result.scalars().all())
-        stmt = stmt.where(Alert.site_id.in_(site_ids))
+    stmt = select(func.count(Alert.id)).where(Alert.status == status, scope.only(Alert.site_id))
     if site_uid:
         # Scope the count to a single site (e.g. the dashboard's selected UID).
         site = (await db.execute(select(Site).where(Site.uid == site_uid))).scalar_one_or_none()
@@ -114,13 +109,12 @@ async def list_alerts(
     page: int | None = Query(default=None, ge=1),
     per_page: int = Query(default=20, le=100),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     """Bare list (existing behavior) when `page` is absent; {items,total,counts,page,per_page}
     wrapper when `page` is given (Alarm page). Filters are additive; `counts` tells how many
     alerts each status holds under the same filters."""
-    conds = []   # everything but the status
+    conds = [scope.only(Alert.site_id)]   # everything but the status
     if category:
         conds.append(Alert.category == category)
     if kind:
@@ -132,21 +126,13 @@ async def list_alerts(
     if date_to:
         conds.append(Alert.triggered_at < date_to)
 
-    if user._role == "viewer":
-        if not viewer_uids:
-            empty = {"items": [], "total": 0, "counts": dict.fromkeys(STATUSES, 0), "page": page, "per_page": per_page}
-            return empty if page else []
-        if site_uid and site_uid not in viewer_uids:
-            raise HTTPException(403, "Forbidden")
-
     if site_uid:
         site_result = await db.execute(select(Site).where(Site.uid == site_uid))
         site = site_result.scalar_one_or_none()
+        if site:
+            scope.check(site.id)
         # An unknown site has no alerts; dropping the filter would list every site's.
         conds.append(Alert.site_id == site.id if site else false())
-    elif user._role == "viewer":
-        site_ids_result = await db.execute(select(Site.id).where(Site.uid.in_(viewer_uids)))
-        conds.append(Alert.site_id.in_(list(site_ids_result.scalars().all())))
 
     chosen = conds if status == "all" else [*conds, Alert.status == status]
     order = [Alert.triggered_at.desc(), Alert.id.desc()]
@@ -173,15 +159,10 @@ async def list_alerts(
 async def get_alert(
     alert_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
-    """One alert, for a link to it. A viewer's other sites do not exist for them."""
-    alert = (await db.execute(select(Alert).where(Alert.id == alert_id))).scalar_one_or_none()
-    out = (await _alerts_out([alert], db))[0] if alert else None
-    if out is None or (user._role == "viewer" and out.site_uid not in viewer_uids):
-        raise HTTPException(404, "Alert not found")
-    return out
+    """One alert, for a link to it."""
+    return (await _alerts_out([await _get_alert(alert_id, db, scope)], db))[0]
 
 
 @router.patch("/{alert_id}/acknowledge")
@@ -189,8 +170,9 @@ async def acknowledge_alert(
     alert_id: int,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_roles("admin", "operator")),
+    scope: SiteScope = Depends(get_site_scope),
 ):
-    alert = await _open_alert(alert_id, db)
+    alert = await _open_alert(alert_id, db, scope)
     alert.status = "acknowledged"
     alert.acknowledged_at = datetime.now(timezone.utc)
     alert.acknowledged_by_user_id = user.id
@@ -204,12 +186,13 @@ async def resolve_alert(
     body: AlertActionIn | None = None,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_roles("admin", "operator")),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     """Close an alert. A follow-up note is mandatory (SOP: no closure without a record)."""
     note = ((body.note if body else None) or "").strip()
     if not note:
         raise HTTPException(400, "Catatan tindak lanjut wajib diisi")
-    alert = await _open_alert(alert_id, db)
+    alert = await _open_alert(alert_id, db, scope)
     now = datetime.now(timezone.utc)
     alert.status = "resolved"
     alert.resolved_at = now
@@ -227,9 +210,10 @@ async def followup_alert(
     body: AlertActionIn | None = None,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_roles("admin", "operator")),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     """Mark an alert as being worked on (Dalam tindak lanjut). Note optional at this stage."""
-    alert = await _open_alert(alert_id, db)
+    alert = await _open_alert(alert_id, db, scope)
     now = datetime.now(timezone.utc)
     alert.status = "acknowledged"
     alert.acknowledged_at = now

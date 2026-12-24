@@ -11,7 +11,7 @@ from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
-from app.api.deps import get_viewer_site_uids
+from app.api.deps import SiteScope, get_site_scope
 from app.models.models import Site, SensorData, AlertRule
 from app.utils.local_day import local_date_expr, local_midnight_utc, site_utc_offset
 from app.utils.quality import field_quality_ok
@@ -29,14 +29,11 @@ def expected_readings(since: datetime, now: datetime, max_hours: float) -> int:
     return round(READINGS_PER_SITE_PER_HOUR * elapsed_hours)
 
 
-async def _scoped_sites(db: AsyncSession, viewer_uids: list[str],
+async def _scoped_sites(db: AsyncSession, scope: SiteScope,
                         site_uid: str | None = None) -> list[Site]:
-    q = select(Site).where(Site.is_active == True)
-    if viewer_uids:
-        q = q.where(Site.uid.in_(viewer_uids))
+    q = select(Site).where(Site.is_active == True, scope.only(Site.id))
     if site_uid:
-        # Narrow to a single site (still bounded by the viewer scope above, so a
-        # viewer can't scope to a site they aren't assigned to).
+        # Narrow to a single site, still bounded by the account's scope above.
         q = q.where(Site.uid == site_uid)
     return list((await db.execute(q)).scalars().all())
 
@@ -47,7 +44,7 @@ async def completeness(
     site_uid: str | None = Query(default=None),
     date_from: datetime | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     now = datetime.now(timezone.utc)
     # `date_from` (e.g. today 00:00 WIB in UTC) starts the window at a fixed
@@ -57,7 +54,7 @@ async def completeness(
         since = date_from if date_from.tzinfo else date_from.replace(tzinfo=timezone.utc)
     else:
         since = now - timedelta(hours=hours)
-    sites = await _scoped_sites(db, viewer_uids, site_uid)
+    sites = await _scoped_sites(db, scope, site_uid)
     site_ids = [s.id for s in sites]
     actual = 0
     if site_ids:
@@ -124,12 +121,12 @@ async def compliance(
     days: int = Query(default=30, ge=1, le=365),
     site_uid: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     now = datetime.now(timezone.utc)
     since = now - timedelta(days=days)
     prev_since = since - timedelta(days=days)
-    sites = await _scoped_sites(db, viewer_uids, site_uid)
+    sites = await _scoped_sites(db, scope, site_uid)
     site_ids = [s.id for s in sites]
     rules = []
     if site_ids:
@@ -150,7 +147,7 @@ async def compliance_daily(
     month: str = Query(..., description="YYYY-MM"),
     site_uid: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
+    scope: SiteScope = Depends(get_site_scope),
 ):
     try:
         year, mon = int(month[:4]), int(month[5:7])
@@ -159,8 +156,8 @@ async def compliance_daily(
         raise HTTPException(400, "month harus berformat YYYY-MM")
     next_month = date(year + 1, 1, 1) if mon == 12 else date(year, mon + 1, 1)
 
-    # site_uid narrows the month to one site (still bounded by the viewer scope).
-    sites = await _scoped_sites(db, viewer_uids, site_uid)
+    # site_uid narrows the month to one site (still bounded by the account's scope).
+    sites = await _scoped_sites(db, scope, site_uid)
 
     def _norm(d) -> str:  # SQLite returns 'YYYY-MM-DD' strings, MySQL date objects
         return d if isinstance(d, str) else d.isoformat()

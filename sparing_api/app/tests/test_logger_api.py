@@ -170,7 +170,7 @@ async def test_events_rejects_empty_batch(client, db_session):
     assert res.status_code == 400
 
 
-async def _auth_headers(client, db, email="op@example.com", role="operator"):
+async def _auth_headers(client, db, email="op@example.com", role="admin"):
     db.add(User(name="Op", email=email, password_hash=hash_password("Secret123"),
                 role=role, is_active=True))
     await db.commit()

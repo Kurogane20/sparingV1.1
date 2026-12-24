@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.db import get_db
-from app.api.deps import get_current_user
+from app.api.deps import SiteScope, get_current_user, get_site_scope
 from app.models.models import Site, SensorDevice, SensorData, IngestLog
 from app.schemas.data import IngestStateIn, IngestBulkIn
 from app.utils.time import to_utc
@@ -33,7 +33,7 @@ def _validate_ranges(data: IngestStateIn):
         raise HTTPException(400, "current out of range (0-1000A)")
 
 @router.post("/state")
-async def ingest_state(body: IngestStateIn, request: Request, db: AsyncSession = Depends(get_db), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"), user=Depends(get_current_user)):
+async def ingest_state(body: IngestStateIn, request: Request, db: AsyncSession = Depends(get_db), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"), user=Depends(get_current_user), scope: SiteScope = Depends(get_site_scope)):
     ip = request.client.host if request.client else None
     try:
         res = await db.execute(select(Site).where(Site.uid==body.site_uid))
@@ -43,6 +43,7 @@ async def ingest_state(body: IngestStateIn, request: Request, db: AsyncSession =
         if user._role == "viewer":
             # viewers cannot POST
             raise HTTPException(403, "Forbidden")
+        scope.check(site.id)
         _validate_ranges(body)
         # check idempotency
         if idempotency_key:
@@ -87,13 +88,13 @@ async def ingest_state(body: IngestStateIn, request: Request, db: AsyncSession =
         raise
 
 @router.post("/bulk")
-async def ingest_bulk(body: IngestBulkIn, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def ingest_bulk(body: IngestBulkIn, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user), scope: SiteScope = Depends(get_site_scope)):
     if len(body.bulk) > 1000:
         raise HTTPException(400, "bulk too large (max 1000)")
     results = []
     for item in body.bulk:
         try:
-            res = await ingest_state(item, request, db, None, user)  # reuse logic
+            res = await ingest_state(item, request, db, None, user, scope)  # reuse logic
             results.append(res)
         except HTTPException as e:
             results.append({"ok": False, "error": str(e.detail)})

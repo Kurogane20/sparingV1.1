@@ -4,7 +4,7 @@ from sqlalchemy import select, func
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from app.core.db import get_db
-from app.api.deps import get_viewer_site_uids
+from app.api.deps import SiteScope, get_site_scope
 from app.models.models import Site, SensorData
 from app.core.cache import cache, cache_key, CACHE_TTL_METRICS, CACHE_TTL_LAST_DATA
 
@@ -15,20 +15,18 @@ router = APIRouter()
 async def last_seen(
     uid: str,
     db: AsyncSession = Depends(get_db),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids)
+    scope: SiteScope = Depends(get_site_scope)
 ):
     """Get last data timestamp for a site."""
-    # Check cache first
-    cached = await cache.get(cache_key("last_seen", uid))
-    if cached is not None:
-        return cached
-    
     res = await db.execute(select(Site).where(Site.uid == uid))
     site = res.scalar_one_or_none()
     if not site:
         raise HTTPException(404, "Site not found")
-    if viewer_uids and uid not in viewer_uids:
-        raise HTTPException(403, "Forbidden")
+    # Before the cache: it holds what somebody else was allowed to read.
+    scope.check(site.id)
+    cached = await cache.get(cache_key("last_seen", uid))
+    if cached is not None:
+        return cached
     
     row = (await db.execute(
         select(func.max(SensorData.ts)).where(SensorData.site_id == site.id)
@@ -46,7 +44,7 @@ async def site_metrics(
     date_to: Optional[datetime] = Query(None, description="End date (default: now)"),
     fields: Optional[str] = Query(None, description="Comma-separated fields to include"),
     db: AsyncSession = Depends(get_db),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids)
+    scope: SiteScope = Depends(get_site_scope)
 ):
     """
     Get aggregated metrics (avg, min, max) for a site.
@@ -57,8 +55,7 @@ async def site_metrics(
     site = res.scalar_one_or_none()
     if not site:
         raise HTTPException(404, "Site not found")
-    if viewer_uids and uid not in viewer_uids:
-        raise HTTPException(403, "Forbidden")
+    scope.check(site.id)
     
     # Default date range: today
     now = datetime.now(timezone.utc)

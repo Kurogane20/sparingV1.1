@@ -8,7 +8,7 @@ from app.models.models import AlertRule, User, Site, SensorData
 
 async def _auth_headers(client, db, email="op@example.com"):
     db.add(User(name="Op", email=email, password_hash=hash_password("Secret123"),
-                role="operator", is_active=True))
+                role="admin", is_active=True))
     await db.commit()
     res = await client.post("/auth/login", json={"email": email, "password": "Secret123"})
     return {"Authorization": f"Bearer {res.json()['access_token']}"}

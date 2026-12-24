@@ -3,8 +3,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, delete
 from datetime import datetime, timezone
 from app.core.db import get_db
-from app.api.deps import get_current_user, require_roles, get_viewer_site_uids
-from app.models.models import AlertRule, OperationalRule, Site, SensorHealth, SiteMonitoringConfig
+from app.api.deps import SiteScope, get_site_scope, require_roles
+from app.models.models import AlertRule, OperationalRule, Site, SensorHealth, SiteMonitoringConfig, ViewerSite
 from app.schemas.site import SiteCreate, SiteUpdate, SiteOut, SiteDeviceKeyOut
 from app.schemas.sensor_health import SensorHealthOut
 from app.schemas.monitoring import (
@@ -21,6 +21,15 @@ from app.utils.monitoring_config import ensure_site_monitoring_defaults
 
 router = APIRouter()
 
+
+async def _get_site(uid: str, db: AsyncSession, scope: SiteScope) -> Site:
+    site = (await db.execute(select(Site).where(Site.uid == uid))).scalar_one_or_none()
+    if not site:
+        raise HTTPException(404, "Not found")
+    scope.check(site.id)
+    return site
+
+
 @router.post("")
 async def create_site(
     data: SiteCreate,
@@ -33,6 +42,8 @@ async def create_site(
     s = Site(**data.model_dump(), device_secret=generate_device_secret())
     db.add(s)
     await db.flush()
+    if user._role != "admin":
+        db.add(ViewerSite(user_id=user.id, site_id=s.id))   # or its maker could not open it
     await seed_default_rules(s.id, db, updated_by_user_id=user.id)
     await ensure_site_monitoring_defaults(db, s.id, updated_by_user_id=user.id)
     await db.commit()
@@ -100,11 +111,8 @@ def _operational_rule_out(rule: OperationalRule):
 
 
 async def _load_monitoring_config(
-    uid: str, db: AsyncSession
-) -> tuple[Site, SiteMonitoringConfig, list[OperationalRule], list[AlertRule]]:
-    site = (await db.execute(select(Site).where(Site.uid == uid))).scalar_one_or_none()
-    if not site:
-        raise HTTPException(404, "Not found")
+    site: Site, db: AsyncSession
+) -> tuple[SiteMonitoringConfig, list[OperationalRule], list[AlertRule]]:
     config = (
         await db.execute(
             select(SiteMonitoringConfig).where(SiteMonitoringConfig.site_id == site.id)
@@ -126,19 +134,17 @@ async def _load_monitoring_config(
             .order_by(AlertRule.field)
         )
     ).scalars().all()
-    return site, config, rules, thresholds
+    return config, rules, thresholds
 
 
 @router.get("/{uid}/monitoring-config", response_model=MonitoringConfigOut)
 async def get_monitoring_config(
     uid: str,
     db: AsyncSession = Depends(get_db),
-    viewer_uids: list[str] = Depends(get_viewer_site_uids),
-    user=Depends(get_current_user),
+    scope: SiteScope = Depends(get_site_scope),
 ):
-    site, config, rules, thresholds = await _load_monitoring_config(uid, db)
-    if user._role == "viewer" and site.uid not in viewer_uids:
-        raise HTTPException(403, "Forbidden")
+    site = await _get_site(uid, db, scope)
+    config, rules, thresholds = await _load_monitoring_config(site, db)
     return _monitoring_config_out(site, config, rules, thresholds)
 
 
@@ -148,10 +154,9 @@ async def update_monitoring_config(
     data: MonitoringConfigUpdate,
     db: AsyncSession = Depends(get_db),
     user=Depends(require_roles("admin", "operator")),
+    scope: SiteScope = Depends(get_site_scope),
 ):
-    site = (await db.execute(select(Site).where(Site.uid == uid))).scalar_one_or_none()
-    if not site:
-        raise HTTPException(404, "Not found")
+    site = await _get_site(uid, db, scope)
     config = (
         await db.execute(
             select(SiteMonitoringConfig).where(SiteMonitoringConfig.site_id == site.id)
@@ -176,14 +181,12 @@ async def update_monitoring_config(
             )
         )
     await db.commit()
-    site, config, rules, thresholds = await _load_monitoring_config(uid, db)
+    config, rules, thresholds = await _load_monitoring_config(site, db)
     return _monitoring_config_out(site, config, rules, thresholds)
 
 @router.get("", response_model=list[SiteOut])
-async def list_sites(db: AsyncSession = Depends(get_db), viewer_uids: list[str] = Depends(get_viewer_site_uids)):
-    stmt = select(Site)
-    if viewer_uids:
-        stmt = stmt.where(Site.uid.in_(viewer_uids))
+async def list_sites(db: AsyncSession = Depends(get_db), scope: SiteScope = Depends(get_site_scope)):
+    stmt = select(Site).where(scope.only(Site.id))
     res = await db.execute(stmt.order_by(Site.id.desc()))
     return [SiteOut(**{
         "id": s.id, "uid": s.uid, "name": s.name, "company_name": s.company_name,
@@ -191,25 +194,15 @@ async def list_sites(db: AsyncSession = Depends(get_db), viewer_uids: list[str] 
     }) for s in res.scalars().all()]
 
 @router.get("/{uid}", response_model=SiteOut)
-async def get_site(uid: str, db: AsyncSession = Depends(get_db), viewer_uids: list[str] = Depends(get_viewer_site_uids)):
-    res = await db.execute(select(Site).where(Site.uid==uid))
-    s = res.scalar_one_or_none()
-    if not s:
-        raise HTTPException(404, "Not found")
-    if viewer_uids and s.uid not in viewer_uids:
-        raise HTTPException(403, "Forbidden")
+async def get_site(uid: str, db: AsyncSession = Depends(get_db), scope: SiteScope = Depends(get_site_scope)):
+    s = await _get_site(uid, db, scope)
     return SiteOut(id=s.id, uid=s.uid, name=s.name, company_name=s.company_name,
                    lat=s.lat, lon=s.lon, is_active=s.is_active, timezone=s.timezone or 'Asia/Jakarta')
 
 @router.get("/{uid}/sensor-health", response_model=list[SensorHealthOut])
 async def get_sensor_health(uid: str, db: AsyncSession = Depends(get_db),
-                            viewer_uids: list[str] = Depends(get_viewer_site_uids)):
-    res = await db.execute(select(Site).where(Site.uid == uid))
-    s = res.scalar_one_or_none()
-    if not s:
-        raise HTTPException(404, "Not found")
-    if viewer_uids and s.uid not in viewer_uids:
-        raise HTTPException(403, "Forbidden")
+                            scope: SiteScope = Depends(get_site_scope)):
+    s = await _get_site(uid, db, scope)
     rows = (await db.execute(
         select(SensorHealth).where(SensorHealth.site_id == s.id)
     )).scalars().all()
@@ -219,11 +212,9 @@ async def get_sensor_health(uid: str, db: AsyncSession = Depends(get_db),
     ) for h in rows]
 
 @router.patch("/{uid}", dependencies=[Depends(require_roles("admin","operator"))])
-async def update_site(uid: str, data: SiteUpdate, db: AsyncSession = Depends(get_db)):
-    res = await db.execute(select(Site).where(Site.uid==uid))
-    s = res.scalar_one_or_none()
-    if not s:
-        raise HTTPException(404, "Not found")
+async def update_site(uid: str, data: SiteUpdate, db: AsyncSession = Depends(get_db),
+                      scope: SiteScope = Depends(get_site_scope)):
+    s = await _get_site(uid, db, scope)
     payload = data.model_dump(exclude_unset=True)
     for k, v in payload.items():
         setattr(s, k, v)

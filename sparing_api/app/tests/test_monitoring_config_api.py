@@ -93,11 +93,6 @@ async def test_assigned_viewer_gets_their_sites_monitoring_config(client, db_ses
     )
     db_session.add(ViewerSite(user_id=viewer.id, site_id=site_id))
     await db_session.commit()
-    # A viewer token carries its allowed UID list, so log in after assignment.
-    login = await client.post(
-        "/auth/login", json={"email": viewer.email, "password": "Secret123"}
-    )
-    viewer_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
 
     response = await client.get(
         "/sites/CONFIG-ASSIGNED/monitoring-config", headers=viewer_headers

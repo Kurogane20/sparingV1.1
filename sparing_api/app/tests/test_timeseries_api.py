@@ -32,7 +32,7 @@ async def _site(db, uid: str = "TS-1", *, timezone_name: str = "Asia/Jakarta") -
     return site
 
 
-async def _headers(client, db, *, role: str = "operator", email: str = "ts@example.com"):
+async def _headers(client, db, *, role: str = "admin", email: str = "ts@example.com"):
     user = User(
         name="Timeseries User",
         email=email,
@@ -71,7 +71,7 @@ async def test_timeseries_requires_authentication(client):
 
 
 @pytest.mark.anyio
-async def test_timeseries_returns_default_fields_for_operator(client, db_session):
+async def test_timeseries_returns_default_fields(client, db_session):
     await _site(db_session)
     headers, _ = await _headers(client, db_session)
 
