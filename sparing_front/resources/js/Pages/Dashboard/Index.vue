@@ -52,7 +52,7 @@
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2.2fr)_minmax(16rem,1fr)]">
         <section id="dashboard-parameter-chart" class="min-w-0 rounded-xl border border-[#DCE6E6] bg-white px-4 py-4 md:px-5" aria-label="Grafik parameter">
           <div class="mb-4 flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
-            <h3 class="shrink-0 text-[15px] font-bold text-ink">{{ FIELD_LABELS[selectedField] }}</h3>
+            <h3 class="shrink-0 text-[15px] font-bold text-ink">{{ FIELD_LABELS[selectedField] }}<span v-if="chartUnit" class="ml-1.5 text-[13px] font-medium text-muted">{{ chartUnit }}</span></h3>
             <div class="min-w-0">
               <PeriodFilter
                 :model-value="timeseriesPreset"
@@ -435,6 +435,9 @@ const selectSite = (uid) => {
   selectedSiteUid.value = uid;
   onSiteChange();
 };
+
+// getSensorUnit('ph') is 'pH'; the heading already says it.
+const chartUnit = computed(() => (selectedField.value === 'ph' ? '' : getSensorUnit(selectedField.value)));
 
 const selectField = (field) => {
   selectedField.value = field;

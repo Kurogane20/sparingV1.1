@@ -93,6 +93,22 @@ def test_aggregation_is_anchored_and_contains_empty_buckets_and_stats_are_full_r
     assert stats["count"] == 3 and stats["max"] == 10.0 and stats["avg"] == 4.0
 
 
+def test_a_slot_skipped_by_a_drifting_logger_is_no_hole_but_a_lost_reading_is():
+    # Readings at 00:01:59 and 00:04:00, 121 seconds apart, leave the slot of 00:02 empty.
+    def points(seconds, **flags):
+        rows = [SimpleNamespace(ts=_t() + timedelta(seconds=s), values={"ph": 7.0}, op_status=None) for s in seconds]
+        return aggregate_field_points(rows, field="ph", date_from=_t(), date_to=_t(8), resolution_seconds=120,
+                                      cadence_seconds=120, **flags)
+
+    drifting = points([0, 119, 240, 361])
+    assert [(p.ts, p.count) for p in drifting] == [(_t(), 2), (_t(4), 1), (_t(6), 1)]
+    lost = points([0, 240, 360])
+    assert [(p.ts, p.count) for p in lost] == [(_t(), 1), (_t(2), 0), (_t(4), 1), (_t(6), 1)]
+    # A doubtful value arrived but is not drawn: the line still breaks there.
+    doubted = points([0, 121, 240, 361], sensor_error_timestamps={_t() + timedelta(seconds=121)})
+    assert [p.count for p in doubted] == [1, 0, 1, 1]
+
+
 def test_availability_counts_leading_internal_trailing_slots_and_zero_delivery():
     rows = [
         SimpleNamespace(ts=_t(2), values={"debit": 0.0}, op_status=None),

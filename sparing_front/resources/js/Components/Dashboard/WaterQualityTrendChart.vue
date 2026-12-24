@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import ApexChart from 'vue3-apexcharts';
 import ChartState from './ChartState.vue';
 import ChartSummary from './ChartSummary.vue';
+import TrendFacts from './TrendFacts.vue';
 import {
   buildApexSeries,
   buildDangerBands,
@@ -11,12 +12,21 @@ import {
   eventLegendItems,
   formatDashboardTimestamp,
   formatDecimal,
-  formatMeasurement,
   getFieldSummary,
   getPhScale,
   getTssScale,
   timeAxisRange,
 } from '@/Utils/dashboardTimeseries.js';
+import {
+  TREND_LOOK,
+  limitLines,
+  pendingNote,
+  pendingShade,
+  periodFacts,
+  timeTickLabel,
+  trendGrid,
+  trendTooltip,
+} from '@/Utils/trendChart.js';
 
 const props = defineProps({
   snapshot: { type: Object, default: null },
@@ -25,9 +35,12 @@ const props = defineProps({
   focusedEventId: { type: [String, Number], default: null },
   reducedMotion: { type: Boolean, default: false },
   // Which of pH / TSS to draw, and compact mode for the "Bentang air"
-  // dashboard: no card, heading, summaries or extra slot; danger areas shaded.
+  // dashboard: no card, heading, summaries or extra slot; the period in three
+  // figures, danger areas shaded and every limit named at its own line.
   fields: { type: Array, default: () => ['ph', 'tss'] },
   compact: { type: Boolean, default: false },
+  // Compact on a narrow screen: the limits are named inside the plot.
+  phone: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['retry']);
@@ -61,7 +74,6 @@ const scales = computed(() => ({
 const dangerBands = computed(() => Object.fromEntries(drawnFields.value.map((field) => [
   field, props.compact ? buildDangerBands(safeSnapshot.value, field, scales.value[field]) : [],
 ])));
-const hasDangerBands = computed(() => drawnFields.value.some((field) => dangerBands.value[field]?.length));
 const chartState = computed(() => props.stale && props.state === 'ready' ? 'stale' : props.state);
 const partialReasons = computed(() => Array.isArray(safeSnapshot.value?.meta?.partial_reasons) ? safeSnapshot.value.meta.partial_reasons : []);
 const availability = computed(() => safeSnapshot.value?.meta?.availability_pct);
@@ -71,20 +83,11 @@ const tssPrecision = computed(() => {
 });
 const decimalsFor = (field) => (field === 'tss' ? tssPrecision.value : 2);
 // Ticks on round local times; fewer on phones.
-const timeAxis = computed(() => timeAxisRange(safeSnapshot.value?.meta?.date_from, safeSnapshot.value?.meta?.date_to, timezone.value) ?? {});
+const timeAxis = computed(() => timeAxisRange(safeSnapshot.value?.meta?.date_from, safeSnapshot.value?.meta?.date_to, timezone.value, props.compact ? 12 : 10) ?? {});
 const phoneTimeAxis = computed(() => timeAxisRange(safeSnapshot.value?.meta?.date_from, safeSnapshot.value?.meta?.date_to, timezone.value, 4) ?? {});
 
 function finite(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
 }
 
 function timestampValue(value) {
@@ -93,14 +96,7 @@ function timestampValue(value) {
 }
 
 function formatXAxisLabel(value, timestamp) {
-  const source = Number.isFinite(timestamp) ? timestamp : value;
-  return formatDashboardTimestamp(source, timezone.value, true);
-}
-
-function pointForTimestamp(field, timestamp) {
-  const points = safeSnapshot.value?.series?.[field]?.points;
-  if (!Array.isArray(points) || timestamp === null) return {};
-  return points.find((point) => timestampValue(point?.ts) === timestamp) ?? {};
+  return timeTickLabel(Number.isFinite(timestamp) ? timestamp : value, timezone.value);
 }
 
 function formatValue(value, decimals, unit = '') {
@@ -157,11 +153,6 @@ function isWaterEvent(event) {
 }
 
 const eventField = (event) => (typeof event?.field === 'string' ? event.field.toLowerCase() : '');
-
-function eventLabel(event) {
-  return typeof event?.label === 'string' && event.label.trim()
-    ? event.label : (typeof event?.message === 'string' && event.message.trim() ? event.message : 'Event pemantauan');
-}
 
 const waterEvents = computed(() => (Array.isArray(safeSnapshot.value?.events) ? safeSnapshot.value.events : []).filter(isWaterEvent));
 const fieldEvents = (field) => waterEvents.value.filter((event) => eventField(event) === field);
@@ -233,7 +224,7 @@ function currentAnnotation(field) {
     y,
     seriesIndex: 0,
     yAxisIndex: 0,
-    marker: { size: 7, fillColor: lineColor(field), strokeColor: '#ffffff', strokeWidth: 2 },
+    marker: { size: props.compact ? 5 : 7, fillColor: lineColor(field), strokeColor: '#ffffff', strokeWidth: 2 },
   }];
 }
 
@@ -253,113 +244,69 @@ function responseUnit(field) {
   return field === 'tss' ? 'mg/L' : '';
 }
 
-function displayStatus(point, summary) {
-  return point?.status_label ?? point?.status ?? summary?.status_label ?? summary?.status ?? 'Tidak Tersedia';
-}
+const readout = (field) => ({ unit: responseUnit(field), decimals: decimalsFor(field) });
+const facts = computed(() => drawnFields.value.flatMap((field) => periodFacts(safeSnapshot.value, field, readout(field))));
 
-function displayQuality(point) {
-  return point?.quality_label ?? point?.quality ?? 'Tidak Tersedia';
-}
-
-function pointBucketDetails(point, decimals, unit) {
-  const minimum = finite(point?.bucket_min ?? point?.min);
-  const maximum = finite(point?.bucket_max ?? point?.max);
-  const count = finite(point?.bucket_count ?? point?.count);
-  return [
-    minimum === null ? '' : `<div>Minimum: ${escapeHtml(formatValue(minimum, decimals, unit))}</div>`,
-    maximum === null ? '' : `<div>Maksimum: ${escapeHtml(formatValue(maximum, decimals, unit))}</div>`,
-    count === null ? '' : `<div>Jumlah bucket: ${escapeHtml(count)}</div>`,
-  ].join('');
-}
-
-function eventContextDetails(event) {
-  const context = event?.context && typeof event.context === 'object' ? event.context : {};
-  const numeric = (label, value) => finite(value) === null ? '' : `<div>${label}: ${escapeHtml(formatMeasurement(value))}</div>`;
-  const interval = finite(context.interval_seconds);
-  const reason = typeof context.reason === 'string' && context.reason.trim() ? `<div>Alasan: ${escapeHtml(context.reason)}</div>` : '';
-  return [
-    `<div>Event: ${escapeHtml(eventLabel(event))}</div>`,
-    numeric('Nilai saat ini', context.current),
-    numeric('Baseline', context.baseline),
-    numeric('Perubahan', context.delta),
-    finite(context.percent) === null ? '' : `<div>Persentase: ${escapeHtml(formatMeasurement(context.percent))}%</div>`,
-    interval === null ? '' : `<div>Interval: ${escapeHtml(formatResolution(interval))}</div>`,
-    numeric('TSS event', context.tss?.current ?? context.tss?.value),
-    numeric('Debit event', context.debit?.value),
-    reason,
-  ].join('');
-}
-
-function matchingEventDetails(field, timestamp) {
-  if (timestamp === null) return '';
-  return waterEvents.value
-    .filter((event) => [field, ''].includes(eventField(event)) && timestampValue(event?.ts) === timestamp)
-    .map(eventContextDetails)
-    .join('');
-}
+const pending = computed(() => pendingNote(safeSnapshot.value));
 
 function tooltipFor(field) {
-  return (context = {}) => {
-    const timestamp = hoveredTimestamp(context);
-    const point = pointForTimestamp(field, timestamp);
-    const unit = responseUnit(field);
-    const decimals = decimalsFor(field);
-    const resolution = formatResolution(safeSnapshot.value?.meta?.resolution_seconds);
-    return [
-      '<div class="dashboard-chart-tooltip">',
-      `<div><strong>${escapeHtml(formatDashboardTimestamp(timestamp, timezone.value))}</strong></div>`,
-      resolution === 'tidak tersedia' ? '' : `<div>Resolusi: ${escapeHtml(resolution)}</div>`,
-      `<div><strong>${FIELD_META[field].label}:</strong> ${escapeHtml(formatValue(point.value, decimals, unit))}</div>`,
-      `<div>Status: ${escapeHtml(displayStatus(point, summaries.value[field]))}</div>`,
-      `<div>Kualitas: ${escapeHtml(displayQuality(point))}</div>`,
-      pointBucketDetails(point, decimals, unit),
-      matchingEventDetails(field, timestamp),
-      '</div>',
-    ].join('');
-  };
+  return (context = {}) => trendTooltip(safeSnapshot.value, field, hoveredTimestamp(context), readout(field));
 }
 
 function axisTitle(field) {
   return field === 'tss' ? `TSS (${responseUnit('tss')})` : 'pH';
 }
 
+// Compact: each limit is named at its line, and what is still on its way is shaded.
+function annotationsFor(field) {
+  const scale = scales.value[field];
+  const lines = props.compact
+    ? limitLines(safeSnapshot.value, field, scale, props.phone)
+    : thresholdAnnotations(field).map(({ label: _label, ...annotation }) => annotation);
+  return {
+    yaxis: [...(dangerBands.value[field] ?? []), ...lines],
+    points: [...eventAnnotations(field), ...currentAnnotation(field)],
+    xaxis: [
+      ...(props.compact ? pendingShade(safeSnapshot.value) : []),
+      ...globalEventAnnotations.value,
+    ],
+  };
+}
+
 function chartOptions(field) {
   const scale = scales.value[field];
+  const look = props.compact ? TREND_LOOK : null;
+  const timeLabels = (fontSize) => ({ datetimeUTC: true, formatter: formatXAxisLabel, style: { fontSize } });
   return {
     chart: {
+      ...look?.chart,
       id: FIELD_META[field].chartId,
       toolbar: { show: false },
       zoom: { enabled: false },
       animations: { enabled: !props.reducedMotion, speed: props.reducedMotion ? 0 : 180 },
     },
     colors: [lineColor(field)],
-    ...(props.compact ? { fill: { type: 'gradient', gradient: { shadeIntensity: 0, opacityFrom: 0.5, opacityTo: 0.05, stops: [0, 100] } } } : {}),
+    ...(look ? { fill: look.fill } : {}),
     stroke: { curve: 'straight', width: 2 },
     dataLabels: { enabled: false },
-    markers: { size: 0 },
-    grid: { borderColor: '#e2e8f0', strokeDashArray: 3, padding: { left: 4, right: 8 } },
+    markers: look?.markers ?? { size: 0 },
+    grid: look ? trendGrid(true, props.phone) : { borderColor: '#e2e8f0', strokeDashArray: 3, padding: { left: 4, right: 8 } },
     legend: { show: false },
-    xaxis: { type: 'datetime', ...timeAxis.value, labels: { datetimeUTC: true, formatter: formatXAxisLabel, style: { fontSize: '11px' } } },
+    xaxis: { type: 'datetime', ...look?.xaxis, ...timeAxis.value, labels: timeLabels('11px') },
     yaxis: [{
       seriesName: FIELD_META[field].label,
       min: scale.min,
       max: scale.max,
       tickAmount: scale.tickAmount,
-      title: { text: axisTitle(field) },
-      labels: { minWidth: 40, formatter: (value) => formatDecimal(value, scale.decimals) ?? '' },
+      // The heading of the compact chart already says the parameter and its unit.
+      title: { text: props.compact ? '' : axisTitle(field) },
+      labels: { minWidth: props.compact ? 28 : 40, formatter: (value) => formatDecimal(value, scale.decimals) ?? '' },
     }],
-    annotations: {
-      yaxis: [
-        ...(dangerBands.value[field] ?? []),
-        ...thresholdAnnotations(field).map(({ label: _label, ...annotation }) => annotation),
-      ],
-      points: [...eventAnnotations(field), ...currentAnnotation(field)],
-      xaxis: globalEventAnnotations.value,
-    },
+    annotations: annotationsFor(field),
     tooltip: { shared: true, intersect: false, custom: tooltipFor(field) },
     responsive: [{
       breakpoint: 640,
-      options: { xaxis: { ...phoneTimeAxis.value, labels: { datetimeUTC: true, formatter: formatXAxisLabel, style: { fontSize: '10px' } } } },
+      options: { xaxis: { ...phoneTimeAxis.value, labels: timeLabels('10px') } },
     }],
   };
 }
@@ -406,13 +353,18 @@ function retry() {
         <slot name="extra" />
       </template>
 
+      <TrendFacts v-if="compact" class="mb-3" :facts="facts" />
       <p class="sr-only">{{ accessibilitySummary }}</p>
       <div class="min-w-0 max-w-full space-y-2" role="img" :aria-label="chartLabel">
         <div v-for="field in drawnFields" :key="`${field}:${compact}`" class="min-w-0 max-w-full">
           <ApexChart :key="FIELD_META[field].chartKey" :type="compact ? 'area' : 'line'" :height="compact ? 300 : 210" :options="options[field]" :series="series[field]" />
         </div>
       </div>
-      <div v-if="thresholdLegend.items.length" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600" aria-label="Keterangan garis batas">
+      <p v-if="compact && pending" class="mt-1 flex items-baseline gap-2 text-xs text-muted">
+        <span class="h-2.5 w-3.5 shrink-0 rounded-[2px]" :style="{ background: pending.color }" aria-hidden="true"></span>{{ pending.text }}
+      </p>
+      <p v-if="compact && thresholdLegend.source" class="mt-1 text-xs text-muted">Acuan: {{ thresholdLegend.source }}</p>
+      <div v-if="!compact && thresholdLegend.items.length" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600" aria-label="Keterangan garis batas">
         <span v-for="item in thresholdLegend.items" :key="`${item.color}|${item.name}`" class="inline-flex items-center gap-1.5">
           <span class="inline-block w-5 border-t-2 border-dashed" :style="{ borderColor: item.color }" aria-hidden="true"></span>{{ item.name }}
         </span>
@@ -424,9 +376,6 @@ function retry() {
           <span v-else class="inline-block h-2.5 w-2.5 rounded-full" :style="{ background: item.color }" aria-hidden="true"></span>{{ item.label }}
         </span>
       </div>
-      <p v-if="compact && hasDangerBands" class="mt-1 text-xs text-slate-600">
-        <span class="mr-1 inline-block h-2 w-3.5 bg-breach-muted/30 align-middle" aria-hidden="true"></span>Area arsir: di luar baku mutu
-      </p>
     </section>
   </ChartState>
 </template>

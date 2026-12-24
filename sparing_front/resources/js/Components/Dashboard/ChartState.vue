@@ -7,37 +7,34 @@ const props = defineProps({
   message: { type: String, default: '' },
   partialReasons: { type: Array, default: () => [] },
   availability: { type: Number, default: undefined },
-  // Off for the second chart of a page so "Data tidak lengkap" appears once.
+  // Off for the second chart of a page so the notice appears once.
   showPartialNotice: { type: Boolean, default: true },
 });
 
 const emit = defineEmits(['retry']);
 
-const reasonCopy = {
-  missing_intervals: 'Ada interval data yang hilang',
-  stale_tail: 'Data terbaru belum diterima',
-  field_missing: 'Salah satu parameter tidak tersedia',
-  event_limit_reached: 'Jumlah event dibatasi',
-  events_limited: 'Jumlah event dibatasi',
-  point_limit_reached: 'Jumlah titik data dibatasi',
-  points_limited: 'Jumlah titik data dibatasi',
-  event_fetch_failed: 'Event pemantauan tidak dapat dimuat',
-  events_failed: 'Event pemantauan tidak dapat dimuat',
+// What makes the data itself incomplete …
+const DATA_REASONS = {
+  missing_intervals: 'Ada bacaan yang hilang, garisnya terputus di bagian itu.',
+  stale_tail: 'Logger belum mengirim data terbaru.',
+  field_missing: 'Salah satu parameter tidak punya data.',
 };
-
-const partialReasonText = computed(() => props.partialReasons
-  .map((reason) => {
-    const code = typeof reason === 'string' ? reason : reason?.code;
-    if (typeof reason?.message === 'string' && reason.message.trim()) return reason.message;
-    if (typeof code !== 'string' || !code.trim()) return null;
-    return reasonCopy[code] ?? code
-      .replaceAll(/[_-]+/g, ' ')
-      .replace(/\b\w/g, (letter) => letter.toUpperCase());
-  })
-  .filter(Boolean));
-
-const hasAvailability = computed(() => Number.isFinite(props.availability));
-const availabilityText = computed(() => formatMeasurement(props.availability));
+// … and what only shortens the list of events beside the chart.
+const EVENT_REASONS = {
+  events_truncated: 'Kejadiannya terlalu banyak, jadi hanya sebagian yang tampil.',
+  event_derivation_failed: 'Sebagian catatan kejadian tidak bisa dihitung.',
+};
+const codes = computed(() => props.partialReasons.map((reason) => (typeof reason === 'string' ? reason : reason?.code)));
+const reasonTexts = (copy) => codes.value.map((code) => copy[code]).filter(Boolean);
+// A reason this version does not know still means the data is incomplete.
+const onlyEvents = computed(() => codes.value.length > 0 && codes.value.every((code) => code in EVENT_REASONS));
+const partialText = computed(() => [...new Set([...reasonTexts(DATA_REASONS), ...reasonTexts(EVENT_REASONS)])].join(' '));
+const partialHeading = computed(() => {
+  if (onlyEvents.value) return '';
+  return Number.isFinite(props.availability) && props.availability < 100
+    ? `Data periode ini ${formatMeasurement(props.availability)}% lengkap.`
+    : 'Data periode ini tidak lengkap.';
+});
 const isContentState = computed(() => ['ready', 'partial', 'stale'].includes(props.state));
 const retryMessage = computed(() => props.message || 'Silakan coba memuat data kembali.');
 function retry() { emit('retry'); }
@@ -65,13 +62,10 @@ function retry() { emit('retry'); }
     </div>
 
     <template v-else>
-      <div v-if="state === 'partial' && showPartialNotice" class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[13px] text-amber-900" aria-live="polite">
-        <p class="font-semibold"><i class="fas fa-triangle-exclamation mr-1 text-xs" aria-hidden="true"></i> Data tidak lengkap</p>
-        <ul v-if="partialReasonText.length" class="mt-1 list-disc pl-5 text-amber-800">
-          <li v-for="reason in partialReasonText" :key="reason">{{ reason }}</li>
-        </ul>
-        <p v-if="hasAvailability" class="mt-1">Ketersediaan data: {{ availabilityText }}%</p>
-      </div>
+      <p v-if="state === 'partial' && showPartialNotice" class="mb-4 flex items-baseline gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900" aria-live="polite">
+        <i class="fas text-xs" :class="onlyEvents ? 'fa-circle-info' : 'fa-triangle-exclamation'" aria-hidden="true"></i>
+        <span><strong v-if="partialHeading" class="font-semibold">{{ partialHeading }}</strong> {{ partialText }}</span>
+      </p>
 
       <div v-if="state === 'stale'" class="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700" aria-live="polite">
         <span aria-hidden="true">◇</span>
