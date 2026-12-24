@@ -21,11 +21,11 @@ def password_mark(password_hash: str) -> str:
 
 def is_current(payload: dict, password_hash: str) -> bool:
     """False for a token issued before the password was changed: that ends every
-    session opened with the old one. A token without a mark is older than the marks
-    themselves; such tokens expire within a week of that release."""
-    return payload.get("pw") in (None, password_mark(password_hash))
+    session opened with the old one. A token without a mark is refused as well:
+    nothing tells whether its password still counts."""
+    return payload.get("pw") == password_mark(password_hash)
 
-def create_jwt(sub: str, role: str, user_id: int, expires_minutes: int=60, token_type: str="access", not_after: Optional[datetime]=None, mark: Optional[str]=None):
+def create_jwt(sub: str, role: str, user_id: int, *, mark: str, expires_minutes: int=60, token_type: str="access", not_after: Optional[datetime]=None):
     now = datetime.now(timezone.utc)
     exp = now + timedelta(minutes=expires_minutes)
     if not_after is not None:

@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.core.security import create_jwt, hash_password
+from app.core.security import hash_password
 from app.models.models import Site, User, ViewerSite
 
 PASSWORD_HASH = hash_password("Secret123")
@@ -148,14 +148,20 @@ async def test_changing_the_own_password_keeps_only_this_session(client, db_sess
 
 
 @pytest.mark.anyio
-async def test_a_session_from_before_this_release_goes_on(client, db_session):
-    """Nobody is signed out by the deploy: tokens without a password mark count until they expire."""
-    user_id = await _account(db_session, "sari")
-    old = create_jwt("sari@example.com", "viewer", user_id, token_type="refresh")[0]
-    assert jwt.decode(old, settings.jwt_secret, algorithms=[settings.jwt_alg])["pw"] is None
-    res = await client.post("/auth/refresh", json={"refresh_token": old})
-    assert res.status_code == 200
-    assert jwt.decode(res.json()["access_token"], settings.jwt_secret, algorithms=[settings.jwt_alg])["pw"]
+@pytest.mark.parametrize("mark", [{}, {"pw": None}, {"pw": ""}])
+async def test_a_token_without_a_password_mark_is_refused(client, db_session, mark):
+    """Tokens from before the marks: a password change could not end them, so everyone signs in again once."""
+    await _account(db_session, "sari")
+    tokens = (await _login(client, "sari")).json()
+
+    def older(kind):
+        payload = jwt.decode(tokens[kind], settings.jwt_secret, algorithms=[settings.jwt_alg])
+        del payload["pw"]
+        return jwt.encode({**payload, **mark, "site_uids": []}, settings.jwt_secret, algorithm=settings.jwt_alg)
+
+    assert (await client.get("/auth/me", headers=_bearer({"access_token": older("access_token")}))).status_code == 401
+    assert (await client.post("/auth/refresh", json={"refresh_token": older("refresh_token")})).status_code == 401
+    assert (await client.get("/auth/me", headers=_bearer(tokens))).status_code == 200     # the mark is the only difference
 
 
 @pytest.mark.anyio
