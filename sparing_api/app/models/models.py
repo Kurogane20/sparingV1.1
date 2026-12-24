@@ -55,7 +55,8 @@ class SensorType(Base):
 class SensorDevice(Base):
     __tablename__ = "sensor_devices"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"), index=True)
+    # NULL: left behind by a site that was deleted before that was refused.
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id"), index=True, nullable=True)
     name: Mapped[str] = mapped_column(String(255))
     # What it measures (ph/tss/cod/nh3n/debit); NULL for the logger and other equipment.
     field: Mapped[str | None] = mapped_column(String(16), nullable=True)
