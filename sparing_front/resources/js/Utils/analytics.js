@@ -58,13 +58,14 @@ const dayMonth = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'shor
 const clock = (hour) => `${String(hour).padStart(2, '0')}:00`;
 const hourSpan = (hour) => `${clock(hour)}–${clock((hour + 1) % 24)}`;
 
-const emptyCell = () => ({ sum: 0, avg: null, min: null, max: null, count: 0, breach: 0, received: 0, volume: null });
+const emptyCell = () => ({ sum: 0, avg: null, min: null, max: null, count: 0, breach: 0, filled: 0, received: 0, volume: null });
 
 function addHour(cell, hour, field) {
   cell.received += hour.received;
   if (hour.volume != null) cell.volume = (cell.volume ?? 0) + hour.volume;
   if (!hour[field]) return;
   const [avg, min, max, count, breach] = hour[field];
+  cell.filled += 1;   // hours that hold a trusted value
   cell.sum += avg * count;
   cell.count += count;
   cell.breach += breach;
@@ -142,6 +143,8 @@ export function axisTicks(cells) {
 const whole = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 });
 const oneDigit = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
 export const countText = (value) => whole.format(value);
+/** Cubic metres or kilograms: decimals only while they matter. */
+export const amountText = (value) => (value >= 100 ? countText(value) : valueText(value));
 export const withUnit = (value, field) => [valueText(value), value == null ? '' : columnUnit(field)].filter(Boolean).join(' ');
 
 /** A part in percent that never claims "0%" or "100%" while that is not quite so. */

@@ -48,7 +48,7 @@ async def _hours(db: AsyncSession, where: list, fields: list[str], limits: dict,
 
 
 async def _volumes(db: AsyncSession, where: list, offset: timedelta) -> dict[int, float]:
-    """m³ per hour: the flow between neighbouring readings (L/min × minutes)."""
+    """m³ per hour: the flow between neighbouring readings (m³/min × minutes)."""
     dialect = db.get_bind().dialect.name
     series = select(
         SensorData.ts, SensorData.debit,
@@ -61,7 +61,7 @@ async def _volumes(db: AsyncSession, where: list, offset: timedelta) -> dict[int
         minutes = func.timestampdiff(text("SECOND"), series.c.ts_before, series.c.ts) / 60.0
     bucket = bucket_expr(series.c.ts, 60, offset, dialect).label("bucket")
     rows = await db.execute(
-        select(bucket, func.sum((series.c.debit + series.c.debit_before) / 2 * minutes) / 1000)
+        select(bucket, func.sum((series.c.debit + series.c.debit_before) / 2 * minutes))
         .where(minutes <= MAX_FLOW_GAP_MINUTES).group_by(bucket))
     return {int(hour): float(volume) for hour, volume in rows}
 
@@ -83,16 +83,19 @@ async def _spread(db: AsyncSession, where: list, field: str, count: int) -> dict
     return {"min": end(1), "max": end(count), **{name: _round(rows[place].value) for name, place in places.items()}}
 
 
-async def analyse_period(db: AsyncSession, site: Site, since: datetime, until: datetime, shift: timedelta, offset: timedelta) -> dict:
-    """`shift` back in time lies the period to compare with, cut off at the same moment."""
+async def analyse_period(db: AsyncSession, site: Site, since: datetime, until: datetime, shift: timedelta,
+                         offset: timedelta, only: tuple = NUMERIC_FIELDS) -> dict:
+    """`shift` back in time lies the period to compare with, cut off at the same moment.
+    `only` limits the figures to some parameters."""
     def rows_between(start, end):
         return [SensorData.site_id == site.id, SensorData.ts >= start, SensorData.ts < end]
 
     where = [*rows_between(since, until), MEASURED]
-    seen = (await raw_summary(db, where, {}))["fields"]
-    fields = [field for field in NUMERIC_FIELDS if field in seen]
+    summary = await raw_summary(db, where, {})
+    received, seen = summary["counts"]["all"], summary["fields"]
+    fields = [field for field in only if field in seen]
     if not fields:
-        return {"received": 0, "fields": {}, "hours": []}
+        return {"received": received, "fields": {}, "hours": []}
     limits = await site_limits(db, site.id)
     hours = await _hours(db, where, fields, limits, offset)
     volumes = await _volumes(db, where, offset) if "debit" in fields else {}
@@ -120,12 +123,12 @@ async def analyse_period(db: AsyncSession, site: Site, since: datetime, until: d
     if "debit" in figures:
         figures["debit"]["volume_m3"] = _round(sum(volumes.values()))
     return {
-        "received": sum(count for count, _ in hours.values()),
+        "received": received,
         "fields": figures,
         "hours": [{
             "ts": (EPOCH + timedelta(hours=hour) - offset).isoformat(),
-            "received": received,
+            "received": rows,
             **{field: [*map(_round, part[:3]), int(part[3]), int(part[4])] for field, part in values.items() if part[3]},
             **({"volume": _round(volumes[hour])} if hour in volumes else {}),
-        } for hour, (received, values) in hours.items()],
+        } for hour, (rows, values) in hours.items()],
     }

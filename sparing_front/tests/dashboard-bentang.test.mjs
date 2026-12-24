@@ -177,7 +177,7 @@ test('ParameterStrip: pH, TSS and Debit pick the chart; other readings are value
     items: [
       { field: 'ph', label: 'pH', value: 7.4, unit: '', rule: { danger_min: 6, danger_max: 9, is_active: true } },
       { field: 'tss', label: 'TSS', value: 212, unit: 'mg/L', rule: { danger_min: null, danger_max: 200, is_active: true } },
-      { field: 'debit', label: 'Debit', value: 12.6, unit: 'L/min', rule: null },
+      { field: 'debit', label: 'Debit', value: 12.6, unit: 'm³/menit', rule: null },
       { field: 'cod', label: 'COD', value: 118, unit: 'mg/L', rule: { danger_min: null, danger_max: 300, is_active: true }, spark: [110, 115, 118] },
     ],
   });
@@ -201,7 +201,7 @@ test('ParameterStrip ignores inactive limits, does not judge flagged values, and
     items: [
       { field: 'ph', label: 'pH', value: 7.4, unit: '', rule: { danger_min: 6, danger_max: 9, is_active: true } },
       { field: 'tss', label: 'TSS', value: 250, unit: 'mg/L', rule: { danger_min: null, danger_max: 200, is_active: false } },
-      { field: 'debit', label: 'Debit', value: null, unit: 'L/min', rule: null },
+      { field: 'debit', label: 'Debit', value: null, unit: 'm³/menit', rule: null },
       { field: 'cod', label: 'COD', value: 450, unit: 'mg/L', rule: { danger_min: null, danger_max: 300, is_active: true }, flagged: true, spark: [] },
       { field: 'nh3n', label: 'NH₃-N', value: 1, unit: 'mg/L', rule: { danger_min: 2, danger_max: null, is_active: true } },
     ],
@@ -213,7 +213,7 @@ test('ParameterStrip ignores inactive limits, does not judge flagged values, and
   assert.match(content, /data diragukan/);
   assert.match(content, /di bawah baku mutu/);               // NH₃-N 1 < min 2
   assert.match(content, /min\. 2/);
-  assert.doesNotMatch(content, /—\s*L\/min/);                // no unit after a missing value
+  assert.doesNotMatch(content, /—\s*m³\/menit/);                // no unit after a missing value
   assert.doesNotMatch(html, /<svg/);                         // empty sparkline not drawn
   assert.equal(html.match(/w-px bg-muted/g)?.length, 2);     // pH range ticks at both limits
   assert.equal(html.match(/aria-controls="dashboard-parameter-chart"/g)?.length, 3);
@@ -293,7 +293,7 @@ test('SensorConditions gives each sensor its condition, what to do, and its last
   assert.match(content, /Sensor Kondisi Nilai terakhir/);
   assert.match(content, /pH Gagal dibaca sejak 08:10 WIB Periksa kabel atau sensor pH\. — /);
   assert.match(content, /TSS Terbaca normal 5,9 mg\/L 14:01/);
-  assert.match(content, /Debit Tidak ada aliran selama 7 jam 53 menit 0 L\/min 26 Okt 2026 • 14:01/);
+  assert.match(content, /Debit Tidak ada aliran selama 7 jam 53 menit 0 m³\/menit 26 Okt 2026 • 14:01/);
   assert.match(content, /COD, NH₃-N Tidak terpasang/);
   assert.equal(html.match(/<tr/g).length, 5, 'a heading, three sensors and one row for all that are not fitted');
 });

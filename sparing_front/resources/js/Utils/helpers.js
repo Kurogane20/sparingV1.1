@@ -219,7 +219,7 @@ export function getSensorUnit(field) {
   const units = {
     ph: 'pH',
     tss: 'mg/L',
-    debit: 'L/min',
+    debit: 'm³/menit', // what the loggers send: the flow meter's m³/hour divided by 60
     nh3n: 'mg/L',
     cod: 'mg/L',
     temp: '°C',

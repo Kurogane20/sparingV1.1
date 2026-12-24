@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import {
-  asRule, cellLevel, hasLimit, percentText, periodCells,
+  amountText, asRule, cellLevel, hasLimit, percentText, periodCells,
 } from '@/Utils/analytics.js';
 import { columnLabel, columnUnit, limitText, valueText } from '@/Utils/history.js';
 
@@ -40,7 +40,7 @@ const cards = computed(() => props.fields.map((field) => {
     breach: judged && figure.breach > 0,
     verdict: judged
       ? (figure.breach ? `${percentText(figure.breach, figure.count)} di luar baku mutu` : 'Selalu di dalam baku mutu') : '',
-    volume: figure.volume_m3 > 0 ? `Total ${valueText(figure.volume_m3)} m³` : '',
+    volume: figure.volume_m3 > 0 ? `Total ${amountText(figure.volume_m3)} m³` : '',
     levels: cells.map((cell) => ({ key: cell.key, level: cellLevel(cell, hasLimit(figure)) })),
   };
 }));

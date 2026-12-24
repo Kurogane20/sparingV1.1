@@ -250,7 +250,7 @@ function monitoringSnapshot() {
     series: {
       ph: { label: 'pH', points: [{ ts: '2026-08-25T00:55:00Z', value: 7.2 }] },
       tss: { label: 'TSS', unit: 'mg/L', points: [{ ts: '2026-08-25T00:55:00Z', value: 19.5 }] },
-      debit: { label: 'Debit', unit: 'L/min', points: [{ ts: '2026-08-25T00:55:00Z', value: 0 }] },
+      debit: { label: 'Debit', unit: 'm³/menit', points: [{ ts: '2026-08-25T00:55:00Z', value: 0 }] },
     },
     statistics: {
       ph: { current: 7.2, current_ts: '2026-08-25T00:55:00Z', status: 'normal', status_label: 'Normal', availability_pct: 100 },
@@ -344,14 +344,14 @@ test('ChartSummary has distinct explicit fallbacks for no-flow, no-data, sensor-
 test('DebitTrendChart keeps zero flow, unavailable data, and sensor error as separate textual states', async () => {
   const base = {
     meta: { timezone: 'Asia/Jakarta', date_from: '2026-08-25T00:00:00Z', date_to: '2026-08-25T00:05:00Z', generated_at: '2026-08-25T00:06:00Z', resolution_seconds: 300 },
-    series: { debit: { label: 'Debit', unit: 'L/min', points: [{ ts: '2026-08-25T00:05:00Z', value: 0 }] } },
+    series: { debit: { label: 'Debit', unit: 'm³/menit', points: [{ ts: '2026-08-25T00:05:00Z', value: 0 }] } },
     thresholds: { debit: { warning_max: 20, danger_max: 30 } }, events: [],
   };
   const zero = await render(DebitTrendChart, {
     snapshot: { ...base, statistics: { debit: { current: 0, current_ts: '2026-08-25T00:05:00Z', status: 'no_flow', status_label: 'No Flow', flow_state: 'no_flow' } } },
     state: 'ready', stale: false, focusedEventId: null, reducedMotion: true,
   });
-  assert.match(zero, /0,00 L\/min/);
+  assert.match(zero, /0,00 m³\/menit/);
   assert.match(zero, /No Flow/);
   assert.match(zero, /Tidak ada aliran/);
 
@@ -372,7 +372,7 @@ test('DebitTrendChart keeps zero flow, unavailable data, and sensor error as sep
 test('DebitTrendChart gives explicit flow state precedence and truthful status-only flow fallbacks', async () => {
   const base = {
     meta: { timezone: 'Asia/Jakarta', date_from: '2026-08-25T00:00:00Z', date_to: '2026-08-25T00:05:00Z', generated_at: '2026-08-25T00:06:00Z', resolution_seconds: 300 },
-    series: { debit: { label: 'Debit', unit: 'L/min', points: [{ ts: '2026-08-25T00:05:00Z', value: 2 }] } }, thresholds: { debit: {} }, events: [],
+    series: { debit: { label: 'Debit', unit: 'm³/menit', points: [{ ts: '2026-08-25T00:05:00Z', value: 2 }] } }, thresholds: { debit: {} }, events: [],
   };
   const cases = [
     [{ current: 2, status: 'no_flow', status_label: 'No Flow', flow_state: 'flowing' }, 'Aliran normal'],
@@ -380,7 +380,7 @@ test('DebitTrendChart gives explicit flow state precedence and truthful status-o
     [{ current: 1, status: 'warning', status_label: 'Peringatan', status_reason: 'low_flow_detected' }, 'Aliran rendah'],
     [{ current: null, status: 'sensor_error', status_label: 'Sensor Error' }, 'Nilai Debit diragukan'],
     [{ current: null, status: 'no_data', status_label: 'No Data' }, 'Tidak ada data aliran'],
-    [{ current: 0, status: 'normal', status_label: 'Normal' }, 'Pembacaan debit 0,00 L/min terdeteksi; status aliran belum dikonfigurasi'],
+    [{ current: 0, status: 'normal', status_label: 'Normal' }, 'Pembacaan debit 0,00 m³/menit terdeteksi; status aliran belum dikonfigurasi'],
     [{ current: 2, status: 'normal', status_label: 'Normal' }, 'Aliran terdeteksi; status aliran belum dikonfigurasi'],
   ];
   for (const [summary, expected] of cases) {

@@ -243,7 +243,7 @@ test('the Excel file has real dates on the site clock and says what it holds', (
   const read = XLSX.read(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }), { cellNF: true });
   const [data, info] = read.SheetNames.map((name) => read.Sheets[name]);
   const table = XLSX.utils.sheet_to_json(data, { header: 1, raw: false });
-  assert.deepEqual(table[0], ['Waktu (WITA)', 'pH', 'TSS (mg/L)', 'Debit (L/min)', 'Keterangan']);
+  assert.deepEqual(table[0], ['Waktu (WITA)', 'pH', 'TSS (mg/L)', 'Debit (m³/menit)', 'Keterangan']);
   assert.equal(table[1][0], '24/12/2026 00:00:13');
   assert.equal(data.A2.t, 'n');      // a date, not text
   assert.equal(data.C2.v, 250);      // a number, not "250,00"

@@ -42,13 +42,13 @@ def test_gaps_empty_and_single():
 
 # ── integrate_volume ────────────────────────────────────────────────
 def test_volume_constant_flow():
-    # 10 L/min held for 10 minutes = 100 L
+    # 10 m³/min held for 10 minutes = 100 m³
     samples = [(_t(0), 10.0), (_t(5), 10.0), (_t(10), 10.0)]
     assert integrate_volume(samples) == 100.0
 
 
 def test_volume_trapezoidal_ramp():
-    # 0 -> 10 L/min over 10 min: avg 5 L/min * 10 min = 50 L
+    # 0 -> 10 m³/min over 10 min: avg 5 m³/min * 10 min = 50 m³
     samples = [(_t(0), 0.0), (_t(10), 10.0)]
     assert integrate_volume(samples, max_gap_minutes=60) == 50.0
 
@@ -56,7 +56,7 @@ def test_volume_trapezoidal_ramp():
 def test_volume_skips_offline_gap():
     # a 2h gap must not fabricate volume across the offline stretch
     samples = [(_t(0), 10.0), (_t(2), 10.0), (_t(122), 10.0), (_t(124), 10.0)]
-    # only the two 2-min stretches count: 10*2 + 10*2 = 40 L
+    # only the two 2-min stretches count: 10*2 + 10*2 = 40 m³
     assert integrate_volume(samples, max_gap_minutes=15) == 40.0
 
 

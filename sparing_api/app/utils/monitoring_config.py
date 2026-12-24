@@ -15,7 +15,7 @@ ALLOWED_RESOLUTIONS_SECONDS = (120, 300, 600, 900, 1800, 3600, 10800, 21600, 864
 PARAMETER_META = {
     "ph": {"label": "pH", "unit": "", "decimals": 2},
     "tss": {"label": "TSS", "unit": "mg/L", "decimals": 2},
-    "debit": {"label": "Debit", "unit": "L/min", "decimals": 2},
+    "debit": {"label": "Debit", "unit": "m³/menit", "decimals": 2},
 }
 
 

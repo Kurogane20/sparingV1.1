@@ -147,7 +147,7 @@ const dashboardStubs = {
               series: {
                 ph: { label: 'pH', unit: '', points: [] },
                 tss: { label: 'TSS', unit: 'mg/L', points: [] },
-                debit: { label: 'Debit', unit: 'L/min', points: [] },
+                debit: { label: 'Debit', unit: 'm³/menit', points: [] },
               },
               statistics: {},
               thresholds: {},
@@ -310,7 +310,7 @@ function waterTrend(probes) {
 }
 
 function debitTrend(probes) {
-  return probes.find((probe) => probe.axisTitle === 'L/min');
+  return probes.find((probe) => probe.axisTitle === 'm³/menit');
 }
 
 function eventText(node) {
@@ -533,7 +533,7 @@ function sampleSnapshot(overrides = {}) {
 function sampleDebitSnapshot(overrides = {}) {
   const base = sampleSnapshot({
     series: {
-      debit: { label: 'Debit', unit: 'L/min', precision: 2, points: [
+      debit: { label: 'Debit', unit: 'm³/menit', precision: 2, points: [
         { ts: '2026-08-24T23:55:00Z', value: 2.5, min: 2.2, max: 2.8, count: 3 },
         { ts: '2026-08-25T00:00:00Z', value: 0 },
         { ts: '2026-08-25T00:05:00Z', value: 120 },
@@ -737,7 +737,7 @@ test('WaterQualityTrendChart draws pH and TSS as separate single-axis line chart
     for (const probe of [ph, tss]) {
       assert.equal(probe.axes.length, 1);
       // Charts must NOT share an ApexCharts group: updateOptions() on one grouped
-      // chart is applied to every chart in the group, so Debit's single L/min axis
+      // chart is applied to every chart in the group, so Debit's single m³/menit axis
       // overwrote the water-quality axes in production.
       assert.equal(probe.options.chart.group, undefined);
       assert.equal(probe.options.yaxis.some((axis) => axis.logarithmic === true), false);
@@ -936,7 +936,7 @@ test('DebitTrendChart formats x-axis labels in the response timezone', async () 
 
 test('DebitTrendChart toggles only the visible scale and truthfully omits generic alert thresholds as flow references', async () => {
   const steady = Array.from({ length: 20 }, (_, index) => ({ ts: `2026-08-24T23:${String(30 + index).padStart(2, '0')}:00Z`, value: 2 + (index % 3) * 0.2 }));
-  const spiky = sampleDebitSnapshot({ series: { debit: { unit: 'L/min', points: [...steady, { ts: '2026-08-25T00:05:00Z', value: 120 }] } } });
+  const spiky = sampleDebitSnapshot({ series: { debit: { unit: 'm³/menit', points: [...steady, { ts: '2026-08-25T00:05:00Z', value: 120 }] } } });
   const view = await mountDebit({ snapshot: spiky });
   const chart = allNodes(view.root, (node) => node.type === 'apex-chart')[0];
   const beforeSeries = chart.props.series;
@@ -967,7 +967,7 @@ test('DebitTrendChart toggles only the visible scale and truthfully omits generi
 test('DebitTrendChart counts only values clipped at the visible normal-scale ceiling', async () => {
   const point = (value) => ({ ts: `2026-08-25T00:${String(value).padStart(2, '0')}:00Z`, value });
   const headroomOnly = sampleDebitSnapshot({
-    series: { debit: { unit: 'L/min', points: Array.from({ length: 20 }, (_, value) => point(value)) } },
+    series: { debit: { unit: 'm³/menit', points: Array.from({ length: 20 }, (_, value) => point(value)) } },
   });
   const headroomHtml = await renderDebit(headroomOnly);
   const headroomProbe = debitProbe(headroomHtml);
@@ -975,7 +975,7 @@ test('DebitTrendChart counts only values clipped at the visible normal-scale cei
   assert.doesNotMatch(headroomHtml, /nilai di luar skala normal/);
 
   const clipped = sampleDebitSnapshot({
-    series: { debit: { unit: 'L/min', points: [...Array.from({ length: 20 }, (_, value) => point(value)), { ts: '2026-08-25T01:00:00Z', value: 200 }] } },
+    series: { debit: { unit: 'm³/menit', points: [...Array.from({ length: 20 }, (_, value) => point(value)), { ts: '2026-08-25T01:00:00Z', value: 200 }] } },
   });
   const clippedHtml = await renderDebit(clipped);
   const clippedProbe = debitProbe(clippedHtml);
@@ -1186,7 +1186,7 @@ test('compact charts sum up the period and say what is still on its way', async 
 
 test('compact debit offers a second scale only when a spike is cut off, and no unknown flow status', async () => {
   const calm = sampleDebitSnapshot({
-    series: { debit: { unit: 'L/min', points: [{ ts: '2026-08-24T23:55:00Z', value: 2.5 }, { ts: '2026-08-25T00:00:00Z', value: 2.4 }] } },
+    series: { debit: { unit: 'm³/menit', points: [{ ts: '2026-08-24T23:55:00Z', value: 2.5 }, { ts: '2026-08-25T00:00:00Z', value: 2.4 }] } },
     statistics: { debit: { current: 2.4, current_ts: '2026-08-25T00:00:00Z', status: 'normal' } },
   });
   const html = await renderDebit(calm, { compact: true });
