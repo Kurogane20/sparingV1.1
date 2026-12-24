@@ -1,13 +1,13 @@
 // The files of the Analisis page, loaded when one is asked for: an Excel file with
 // the figures of every parameter per day and per hour, and a PDF summary.
-import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
 import {
-  asRule, changeText, countText, hasLimit, momentText, percentText, periodCells, receivedText, verdictText,
+  amountText, asRule, changeText, countText, hasLimit, momentText, percentText, periodCells, receivedText, verdictText,
 } from './analytics.js';
 import { timezoneOffsetMs } from './dashboardTimeseries.js';
 import { columnLabel, columnUnit, limitText, periodText, valueText, zoneName } from './history.js';
 import { dateCell } from './historyExport.js';
+import { MUTED, WIDTH, startPdf } from './pdfDocument.js';
 
 const heading = (words, field) => `${words} ${columnLabel(field)}${columnUnit(field) ? ` (${columnUnit(field)})` : ''}`;
 const limitWords = (figure) => limitText(asRule(figure)).replace(/^batas /, '') || 'tidak ada';
@@ -83,51 +83,15 @@ export const saveExcel = (options) => XLSX.writeFile(buildWorkbook(options), fil
 
 // ── PDF ─────────────────────────────────────────────────────────────
 
-/** The built-in PDF fonts know Latin-1 and a few signs only: NH₃-N would come out garbled. */
-const plain = (text) => String(text ?? '').replace(/[₀-₉]/g, (digit) => String(digit.charCodeAt(0) - 0x2080)).replaceAll('µ', 'u');
-
 export function buildPdf(options) {
   const { analysis, fields, site, dates, period, timeZone, now = Date.now() } = options;
-  const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
-  const [LEFT, RIGHT, END] = [15, 195, 282];
-  let y = 20;
-  const write = (text, { size = 9.5, bold = false, color = [16, 39, 45], gap = 1.5 } = {}) => {
-    pdf.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(size).setTextColor(...color);
-    for (const line of pdf.splitTextToSize(plain(text), RIGHT - LEFT)) {
-      if (y > END) { pdf.addPage(); y = 20; }
-      pdf.text(line, LEFT, y);
-      y += size * 0.45;
-    }
-    y += gap;
-  };
-  const table = (head, rows, widths) => {
-    const line = (cells, bold) => {
-      pdf.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(8.5).setTextColor(16, 39, 45);
-      let x = LEFT;
-      cells.forEach((cell, i) => {
-        const text = plain(cell);
-        if (i === 0) pdf.text(text, x, y);
-        else pdf.text(text, x + widths[i], y, { align: 'right' });
-        x += widths[i];
-      });
-      pdf.setDrawColor(220, 230, 230).line(LEFT, y + 1.8, RIGHT, y + 1.8);
-      y += 6;
-    };
-    if (y > END - 12) { pdf.addPage(); y = 20; }
-    line(head, true);
-    for (const row of rows) {
-      if (y > END) { pdf.addPage(); y = 20; line(head, true); }
-      line(row, false);
-    }
-    y += 4;
-  };
-
+  const { write, title, table, finish, space } = startPdf();
   write('Analisis kualitas air limbah', { size: 16, bold: true, gap: 3 });
   write([site.name, site.company_name].filter(Boolean).join(', '), { size: 11, bold: true });
   write(`${periodText(dates)}, jam ${zoneName(timeZone)}`);
-  write(`${receivedText(analysis)} Nilai yang diragukan, kalibrasi, dan alat berhenti tidak ikut dihitung.`, { color: [90, 115, 120], gap: 5 });
+  write(`${receivedText(analysis)} Nilai yang diragukan, kalibrasi, dan alat berhenti tidak ikut dihitung.`, { color: MUTED, gap: 5 });
 
-  write('Ringkasan', { size: 12, bold: true, gap: 3 });
+  title('Ringkasan');
   table(['Parameter', 'Baku mutu', 'Rata-rata', 'Nilai tengah', 'Terendah', 'Tertinggi', 'Di luar baku mutu'], fields.map((field) => {
     const figure = analysis.fields[field];
     const unit = columnUnit(field);
@@ -143,26 +107,20 @@ export function buildPdf(options) {
     write([
       `${columnLabel(field)}: ${verdictText(figure, field, days)}`,
       `Tertinggi ${valueText(figure.max.value)} pada ${momentText(figure.max.ts, timeZone)}.`,
-      figure.volume_m3 != null ? `Total volume ${valueText(figure.volume_m3)} m³.` : '',
+      figure.volume_m3 != null ? `Total volume ${amountText(figure.volume_m3)} m³.` : '',
       changeText(figure, field, dates, period) && `${changeText(figure, field, dates, period)}.`,
     ].filter(Boolean).join(' '));
   }
-  y += 4;
+  space(4);
 
-  write('Rata-rata per hari', { size: 12, bold: true, gap: 3 });
+  title('Rata-rata per hari');
   const columns = fields.slice(0, 7);
   const cells = Object.fromEntries(columns.map((field) => [field, periodCells(analysis, field, { dates, timeZone, step: 'day' })]));
-  const each = (RIGHT - LEFT - 34 - 24) / Math.max(1, columns.length);
+  const each = (WIDTH - 34 - 24) / Math.max(1, columns.length);
   table(['Hari', ...columns.map(columnLabel), 'Data masuk'], (cells[columns[0]] ?? []).flatMap((day, i) => (day.future ? [] : [[
     day.label, ...columns.map((field) => valueText(cells[field][i].avg)), percentText(day.received, day.expected),
   ]])), [34, ...columns.map(() => each), 24]);
 
-  const pages = pdf.getNumberOfPages();
-  for (let page = 1; page <= pages; page += 1) {
-    pdf.setPage(page).setFont('helvetica', 'normal').setFontSize(8).setTextColor(90, 115, 120);
-    pdf.text(`Dibuat ${momentText(new Date(now).toISOString(), timeZone)} ${zoneName(timeZone)}`, LEFT, 291);
-    pdf.text(`Halaman ${page} dari ${pages}`, RIGHT, 291, { align: 'right' });
-  }
-  return pdf;
+  return finish(`Dibuat ${momentText(new Date(now).toISOString(), timeZone)} ${zoneName(timeZone)}`);
 }
 export const savePdf = (options) => buildPdf(options).save(fileName(options, 'pdf'));
