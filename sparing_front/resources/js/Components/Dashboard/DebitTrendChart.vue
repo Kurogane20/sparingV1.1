@@ -62,7 +62,7 @@ const precision = computed(() => {
 });
 const unit = computed(() => {
   const value = safeSnapshot.value?.series?.debit?.unit;
-  return typeof value === 'string' && value.trim() ? value.trim() : 'L/min';
+  return typeof value === 'string' && value.trim() ? value.trim() : 'm³/menit';
 });
 
 function finite(value) {

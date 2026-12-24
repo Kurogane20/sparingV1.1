@@ -72,11 +72,11 @@ async def test_compared_with_the_same_stretch_before(client, db_session):
 
 @pytest.mark.anyio
 async def test_volume_counts_flow_between_close_readings_only(client, db_session):
-    # 60 L/min for 20 minutes, a silence of 40, then 10 minutes from 0 to 60.
+    # 60 m³/min for 20 minutes, a silence of 40, then 10 minutes from 0 to 60.
     await _site(db_session, (0, {"debit": 60}), (10, {"debit": 60}), (20, {"debit": 60}), (60, {"debit": 0}), (70, {"debit": 60}))
     data = (await _get(client)).json()
-    assert data["fields"]["debit"]["volume_m3"] == 1.5
-    assert [row["volume"] for row in data["hours"]] == [1.2, 0.3]
+    assert data["fields"]["debit"]["volume_m3"] == 1500
+    assert [row["volume"] for row in data["hours"]] == [1200, 300]
 
 
 @pytest.mark.anyio

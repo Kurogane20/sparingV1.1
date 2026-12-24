@@ -415,7 +415,7 @@ test('preserves zero and converts invalid chart values to null', () => {
     series: {
       ph: { label: 'pH', unit: '', points: [{ ts: '2026-08-25T00:00:00Z', value: 0 }] },
       tss: { label: 'TSS', unit: 'mg/L', points: [{ ts: '2026-08-25T00:00:00Z', value: null }] },
-      debit: { label: 'Debit', unit: 'L/min', points: [{ ts: '2026-08-25T00:00:00Z', value: Number.NaN }] },
+      debit: { label: 'Debit', unit: 'm³/menit', points: [{ ts: '2026-08-25T00:00:00Z', value: Number.NaN }] },
     },
     statistics: {},
     thresholds: {},
@@ -433,7 +433,7 @@ function makeSnapshotWithPhPoints(points) {
     series: {
       ph: { label: 'pH', unit: '', points },
       tss: { label: 'TSS', unit: 'mg/L', points: [] },
-      debit: { label: 'Debit', unit: 'L/min', points: [] },
+      debit: { label: 'Debit', unit: 'm³/menit', points: [] },
     },
     statistics: {},
     thresholds: {},
@@ -487,7 +487,7 @@ function makeChartSnapshot() {
       },
       debit: {
         label: 'Aliran',
-        unit: 'L/min',
+        unit: 'm³/menit',
         flow_state: 'steady',
         points: [{ ts: '2026-08-25T00:00:00Z', value: 0 }],
       },
@@ -766,7 +766,7 @@ test('returns a finite positive Debit maximum when all readings are zero', () =>
 });
 
 test('small Debit values get evenly spaced ticks instead of rounded duplicates', () => {
-  // 0.02–0.05 L/min used to show 0.00/0.01/0.02/0.03/… at uneven heights.
+  // 0.02–0.05 m³/menit used to show 0.00/0.01/0.02/0.03/… at uneven heights.
   const scale = getDebitScale(makeDebitSnapshot([0.02, 0.05, 0.03, 0.04], 0.02));
   assert.deepEqual([scale.max, scale.tickAmount, scale.decimals], [0.06, 6, 2]);
 });

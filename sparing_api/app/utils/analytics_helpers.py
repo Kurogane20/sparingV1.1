@@ -99,12 +99,12 @@ def integrate_uptime(transitions: list[tuple], start: datetime, end: datetime,
 
 
 def integrate_volume(samples: list[tuple], max_gap_minutes: float = 15.0) -> float:
-    """Integrate flow (debit, L/min) over time into a total volume in litres.
+    """Integrate flow (debit, m³/min as the loggers send it) into a total volume in m³.
 
     `samples` is a list of (ts, debit) — sorted here. Uses the trapezoidal rule
     between consecutive samples. Intervals longer than `max_gap_minutes` are
     skipped: when the device was offline we must not assume flow continued across
-    the gap (that would invent volume). Returns litres.
+    the gap (that would invent volume).
     """
     pts = sorted(((t, v) for t, v in samples if t is not None and v is not None),
                  key=lambda s: s[0])
@@ -115,5 +115,5 @@ def integrate_volume(samples: list[tuple], max_gap_minutes: float = 15.0) -> flo
         dt_min = (t1 - t0).total_seconds() / 60.0
         if dt_min <= 0 or dt_min > max_gap_minutes:
             continue
-        total += (v0 + v1) / 2.0 * dt_min   # (L/min) * min = L
+        total += (v0 + v1) / 2.0 * dt_min
     return total

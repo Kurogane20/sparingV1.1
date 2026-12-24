@@ -187,7 +187,7 @@ async def total_volume(
     _user=Depends(get_current_user),
     scope: SiteScope = Depends(get_site_scope),
 ):
-    """Total discharged volume from the debit series (L/min → litres), integrated
+    """Total discharged volume from the debit series (m³/min → m³), integrated
     trapezoidally. Offline stretches longer than max_gap_minutes are not
     integrated across (no invented volume)."""
     site = await _resolve_site(db, site_uid, scope)
@@ -204,12 +204,12 @@ async def total_volume(
     )).all()
     samples = [((ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)), debit) for ts, debit in rows]
 
-    litres = integrate_volume(samples, max_gap_minutes=max_gap_minutes)
+    volume = integrate_volume(samples, max_gap_minutes=max_gap_minutes)
     return {
         "site_uid": site_uid,
         "sample_count": len(samples),
-        "total_liters": round(litres, 1),
-        "total_m3": round(litres / 1000.0, 3),
+        "total_liters": round(volume * 1000.0, 1),
+        "total_m3": round(volume, 3),
     }
 
 

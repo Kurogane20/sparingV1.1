@@ -55,7 +55,7 @@ async def test_volume_endpoint_integrates_debit(client, db_session):
     headers = await _auth_headers(client, db_session)
     site = await _make_site(db_session, uid="AN-VOL")
     base = datetime(2026, 8, 1, 0, 0, tzinfo=timezone.utc)
-    # 10 L/min held across 10 minutes = 100 L = 0.1 m3
+    # 10 m³/min held across 10 minutes = 100 m³
     for m in (0, 5, 10):
         db_session.add(_row(site.id, base + timedelta(minutes=m), debit=10.0))
     await db_session.commit()
@@ -67,8 +67,8 @@ async def test_volume_endpoint_integrates_debit(client, db_session):
     }, headers=headers)
     assert res.status_code == 200
     body = res.json()
-    assert body["total_liters"] == 100.0
-    assert body["total_m3"] == 0.1
+    assert body["total_liters"] == 100_000.0
+    assert body["total_m3"] == 100.0
 
 
 @pytest.mark.anyio

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { countText, hasLimit, percentText } from '@/Utils/analytics.js';
+import { amountText, countText, hasLimit, percentText } from '@/Utils/analytics.js';
 import { valueText } from '@/Utils/history.js';
 
 // The chart in numbers: one row per day (per hour when the period is one day),
@@ -71,7 +71,7 @@ const CELL = 'px-2 py-2 text-right tabular-nums first:pl-4 last:pr-4 sm:px-3 sm:
             <td :class="CELL" class="hidden lg:table-cell"></td>
             <td v-if="judged" :class="CELL"></td>
           </template>
-          <td v-if="volume" :class="CELL">{{ row.volume == null ? '—' : valueText(row.volume) }}</td>
+          <td v-if="volume" :class="CELL">{{ row.volume == null ? '—' : amountText(row.volume) }}</td>
           <td :class="[CELL, row.patchy ? 'font-semibold text-breach' : '']" class="hidden sm:table-cell">{{ row.complete }}</td>
         </tr>
       </tbody>

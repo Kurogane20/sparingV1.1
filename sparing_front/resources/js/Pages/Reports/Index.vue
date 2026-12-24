@@ -1,475 +1,249 @@
 <template>
   <AppLayout>
-    <PageHeader :crumb="['Beranda', 'Pelaporan KLHK']" title="Pelaporan KLHK" subtitle="Generate laporan kepatuhan baku mutu untuk pelaporan KLHK">
+    <PageHeader
+      :crumb="['Beranda', 'Data', 'Laporan']"
+      title="Laporan"
+      subtitle="Rekap satu lokasi untuk pelaporan KLHK, dinilai dari rata-rata harian."
+    >
       <template #actions>
-        <template v-if="report">
-          <button @click="exportExcel" class="px-3 py-2 rounded-md border border-[#D7E0E1] text-sm text-success hover:bg-[#EEF2F3] transition-colors flex items-center gap-2">
-            <i class="fas fa-file-excel"></i>Excel
-          </button>
-          <button @click="exportPdf" :disabled="exportingPdf" class="px-3 py-2 rounded-md bg-primary hover:bg-primary-dark text-white text-sm flex items-center gap-2 disabled:opacity-50 transition-colors">
-            <i :class="exportingPdf ? 'fas fa-spinner fa-spin' : 'fas fa-file-pdf'"></i>
-            {{ exportingPdf ? 'Mengunduh...' : 'PDF' }}
-          </button>
-        </template>
+        <button type="button" :class="ACTION" :disabled="loading" @click="refresh">
+          <i class="fas fa-sync-alt" :class="{ 'animate-spin': loading }" aria-hidden="true"></i>
+          Muat ulang
+        </button>
+        <button type="button" :class="ACTION" :disabled="!savable" @click="save('Excel')">
+          <i class="fas fa-file-excel" aria-hidden="true"></i>
+          {{ saving === 'Excel' ? 'Menyiapkan…' : 'Unduh Excel' }}
+        </button>
+        <button
+          type="button"
+          class="flex min-h-[34px] items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-white transition-colors hover:bg-primary-dark disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          :disabled="!savable"
+          @click="save('Pdf')"
+        >
+          <i class="fas fa-file-pdf" aria-hidden="true"></i>
+          {{ saving === 'Pdf' ? 'Menyiapkan…' : 'Unduh PDF' }}
+        </button>
       </template>
     </PageHeader>
 
-    <div class="space-y-6">
-      <!-- KPI: Kelengkapan data -->
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div class="bg-white border border-[#D7E0E1] rounded-lg p-4">
-          <p class="text-[11px] text-[#617377] uppercase font-bold tracking-wide">Kelengkapan Data Bulan Berjalan</p>
-          <p class="font-mono text-2xl text-ink mt-1">
-            {{ completeness ? formatNumberLocal(completeness.pct, 1) + '%' : '—' }}
+    <p v-if="loadError" class="mb-3 rounded-lg bg-idle px-4 py-3 text-[13px] text-white" role="status">
+      {{ loadError }} belum bisa dimuat. Muat ulang untuk mencoba lagi.
+    </p>
+
+    <div v-if="site" class="space-y-4" :aria-busy="loading ? 'true' : 'false'">
+      <section class="grid grid-cols-2 gap-2 rounded-xl border border-[#DCE6E6] bg-white px-4 py-3 sm:px-5 lg:flex lg:flex-wrap lg:items-center" aria-label="Lokasi dan periode">
+        <select
+          class="col-span-2 min-h-[36px] w-full min-w-0 rounded-lg border border-[#DCE6E6] bg-white px-2.5 text-base text-ink hover:border-[#A9C4C5] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary sm:text-[13px] lg:w-auto lg:max-w-[16rem]"
+          aria-label="Lokasi"
+          :value="site.uid"
+          @change="setView({ site: $event.target.value })"
+        >
+          <option v-for="item in sites" :key="item.uid" :value="item.uid">{{ item.name }}</option>
+        </select>
+        <MonthPicker :view="view" :dates="dates" :today="today" @change="setView" />
+      </section>
+
+      <div v-if="loading && !shown" class="h-96 animate-pulse rounded-xl bg-[#E3ECEC] motion-reduce:animate-none" aria-label="Memuat laporan"></div>
+      <div v-else-if="shown" class="space-y-4" :class="outdated ? 'opacity-60' : ''">
+        <section class="rounded-xl border border-[#DCE6E6] bg-white px-4 py-4 sm:px-5" aria-label="Kesimpulan">
+          <p class="text-[13px] text-muted">
+            <b class="font-semibold text-ink">{{ shown.site.name }}</b>{{ shown.site.company_name ? `, ${shown.site.company_name}` : '' }}.
+            {{ reportPeriod(shown.dates) }}, jam {{ zoneName(shown.report.site.timezone) }}.{{ running ? ` Masih berjalan, angka sampai ${running}.` : '' }}
           </p>
-          <p class="text-xs text-[#617377] mt-1">
-            {{ completeness ? `${completeness.actual} dari ${completeness.expected} record` : 'Memuat...' }}
-          </p>
-        </div>
-      </div>
+          <template v-if="hasFigures">
+            <h3 class="mt-1.5 flex items-start gap-2 text-lg font-bold leading-snug sm:text-xl" :class="outcome.tone === 'outside' ? 'text-breach' : 'text-ink'">
+              <i class="mt-1 text-base" :class="TONE_ICON[outcome.tone]" aria-hidden="true"></i>
+              <span>{{ outcome.text }}</span>
+            </h3>
+            <p v-if="coverage" class="mt-1 text-[13px] font-semibold text-breach">{{ coverage }}</p>
+            <ul class="mt-2 space-y-0.5 text-[13px] text-muted">
+              <li v-for="fact in facts" :key="fact">{{ fact }}</li>
+            </ul>
+          </template>
+          <template v-else>
+            <h3 class="mt-1.5 text-lg font-bold leading-snug text-ink sm:text-xl">Tidak ada bacaan kualitas air pada periode ini.</h3>
+            <router-link :to="{ path: '/loggers', query: { logger: shown.site.uid } }" class="mt-1 inline-block text-[13px] font-semibold text-primary hover:underline">Lihat keadaan logger lokasi ini</router-link>
+          </template>
+        </section>
 
-      <!-- Form Card -->
-      <div class="bg-white border border-[#D7E0E1] rounded-lg p-5 md:p-6">
-        <h3 class="text-sm font-bold text-ink mb-4">Parameter Laporan</h3>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-          <div>
-            <label class="block text-[11.5px] font-semibold text-ink mb-1.5 uppercase tracking-wide">Lokasi</label>
-            <select v-model="form.siteUid" class="w-full border border-[#C4D1D3] rounded-md p-2 text-sm">
-              <option value="">Pilih Lokasi</option>
-              <option v-for="site in sites" :key="site.uid" :value="site.uid">{{ site.name }} — {{ site.company_name }}</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-[11.5px] font-semibold text-ink mb-1.5 uppercase tracking-wide">Tipe Periode</label>
-            <select v-model="form.periodType" class="w-full border border-[#C4D1D3] rounded-md p-2 text-sm">
-              <option value="monthly">Bulanan</option>
-              <option value="custom">Custom</option>
-            </select>
-          </div>
-          <div v-if="form.periodType === 'monthly'" class="grid grid-cols-2 gap-2">
-            <div>
-              <label class="block text-[11.5px] font-semibold text-ink mb-1.5 uppercase tracking-wide">Bulan</label>
-              <select v-model="form.month" class="w-full border border-[#C4D1D3] rounded-md p-2 text-sm">
-                <option v-for="(m, i) in MONTHS" :key="i" :value="i+1">{{ m }}</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-[11.5px] font-semibold text-ink mb-1.5 uppercase tracking-wide">Tahun</label>
-              <select v-model="form.year" class="w-full border border-[#C4D1D3] rounded-md p-2 text-sm">
-                <option v-for="y in years" :key="y" :value="y">{{ y }}</option>
-              </select>
-            </div>
-          </div>
-          <div v-else class="grid grid-cols-2 gap-2">
-            <div>
-              <label class="block text-[11.5px] font-semibold text-ink mb-1.5 uppercase tracking-wide">Dari</label>
-              <input v-model="form.dateFrom" type="date" class="w-full border border-[#C4D1D3] rounded-md p-2 text-sm" />
-            </div>
-            <div>
-              <label class="block text-[11.5px] font-semibold text-ink mb-1.5 uppercase tracking-wide">Sampai</label>
-              <input v-model="form.dateTo" type="date" class="w-full border border-[#C4D1D3] rounded-md p-2 text-sm" />
-            </div>
-          </div>
-        </div>
-        <button @click="doGenerateReport" :disabled="loading || !form.siteUid" class="px-4 py-2 rounded-md bg-primary hover:bg-primary-dark text-white text-sm disabled:opacity-50 flex items-center gap-2 transition-colors">
-          <i :class="loading ? 'fas fa-spinner fa-spin' : 'fas fa-chart-bar'" class="text-xs"></i>
-          {{ loading ? 'Memproses...' : 'Generate Laporan' }}
-        </button>
-      </div>
+        <template v-if="hasFigures">
+          <section v-if="built.quality.length" class="overflow-hidden rounded-xl border border-[#DCE6E6] bg-white" aria-label="Pemenuhan baku mutu">
+            <h3 class="px-4 pb-3 pt-4 text-[15px] font-bold text-ink sm:px-5">Pemenuhan baku mutu</h3>
+            <ComplianceTable :quality="built.quality" />
+          </section>
 
-      <!-- Report Preview -->
-      <div v-if="report" ref="reportRef" class="space-y-5">
-        <!-- Report Header -->
-        <div class="bg-white border border-[#D7E0E1] rounded-lg p-6 text-center border-t-4 border-t-primary">
-          <div class="text-xs text-[#617377] uppercase tracking-widest mb-1">Laporan Pemantauan Kualitas Air Limbah</div>
-          <h2 class="text-lg font-bold text-ink">{{ report.site.company_name }}</h2>
-          <p class="text-ink font-medium">{{ report.site.name }}</p>
-          <div class="flex items-center justify-center gap-4 mt-3 text-xs text-[#617377] font-mono">
-            <span>Periode: {{ report.period.label }}</span>
-            <span>·</span>
-            <span>Dibuat: {{ formatDate(report.generated_at, false, reportTz) }}</span>
-          </div>
-        </div>
-
-        <!-- Ringkasan Kepatuhan -->
-        <div class="bg-white border border-[#D7E0E1] rounded-lg p-5">
-          <h3 class="text-sm font-bold text-ink mb-4">Ringkasan Kepatuhan</h3>
-          <div class="grid grid-cols-3 gap-4 mb-4">
-            <div class="text-center p-4 rounded-xl" :class="statusBgClass(report.summary.overall_status)">
-              <div class="text-3xl font-bold font-mono" :class="statusTextClass(report.summary.overall_status)">
-                {{ report.summary.compliance_overall }}%
+          <section v-if="built.flow" class="rounded-xl border border-[#DCE6E6] bg-white px-4 py-4 sm:px-5" aria-label="Debit dan beban pencemaran">
+            <h3 class="text-[15px] font-bold text-ink">Debit dan beban pencemaran</h3>
+            <p class="mb-3 mt-0.5 text-[13px] text-muted">Jumlah yang tercatat; jam tanpa data tidak diperkirakan.</p>
+            <dl class="grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]">
+              <div v-for="item in amounts" :key="item.label" class="min-w-0">
+                <dt class="text-xs text-muted">{{ item.label }}</dt>
+                <dd class="mt-0.5 text-lg font-bold text-ink tabular-nums">{{ item.value }}</dd>
+                <dd class="text-xs text-muted">{{ item.note }}</dd>
               </div>
-              <div class="text-xs mt-1 font-semibold uppercase tracking-wide" :class="statusTextClass(report.summary.overall_status)">
-                {{ statusLabel(report.summary.overall_status) }}
-              </div>
-            </div>
-            <div class="text-center p-4 rounded-xl bg-[#EEF2F3]">
-              <div class="text-3xl font-bold font-mono text-ink">{{ report.summary.total_records.toLocaleString('id-ID') }}</div>
-              <div class="text-xs text-[#617377] mt-1">Total Data</div>
-            </div>
-            <div class="text-center p-4 rounded-xl bg-[#EEF2F3]">
-              <div class="text-3xl font-bold font-mono text-ink">{{ report.violations.length }}</div>
-              <div class="text-xs text-[#617377] mt-1">Pelanggaran</div>
-            </div>
-          </div>
-          <div class="h-2 bg-[#EEF2F3] rounded-full overflow-hidden">
-            <div class="h-full rounded-full transition-all duration-500" :class="statusBgBarClass(report.summary.overall_status)"
-              :style="{ width: report.summary.compliance_overall + '%' }"></div>
-          </div>
-        </div>
+            </dl>
+          </section>
 
-        <!-- Tabel Hasil Pengukuran -->
-        <div class="bg-white border border-[#D7E0E1] rounded-lg overflow-hidden">
-          <div class="px-5 py-4 border-b border-[#D7E0E1]">
-            <h3 class="text-sm font-bold text-ink">Tabel Hasil Pengukuran</h3>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-sm">
-              <thead class="bg-[#EEF2F3]">
-                <tr>
-                  <th class="text-left px-4 py-3 text-[10px] font-bold text-[#617377] uppercase tracking-wider">Parameter</th>
-                  <th class="text-center px-4 py-3 text-[10px] font-bold text-[#617377] uppercase tracking-wider">Baku Mutu</th>
-                  <th class="text-right px-4 py-3 text-[10px] font-bold text-[#617377] uppercase tracking-wider">Min</th>
-                  <th class="text-right px-4 py-3 text-[10px] font-bold text-[#617377] uppercase tracking-wider">Rata-Rata</th>
-                  <th class="text-right px-4 py-3 text-[10px] font-bold text-[#617377] uppercase tracking-wider">Maks</th>
-                  <th class="text-right px-4 py-3 text-[10px] font-bold text-[#617377] uppercase tracking-wider">Kepatuhan</th>
-                  <th class="text-center px-4 py-3 text-[10px] font-bold text-[#617377] uppercase tracking-wider">Tren</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-[#EEF2F3]">
-                <tr v-for="p in report.parameters" :key="p.field" class="hover:bg-[#E4F1F2]/30">
-                  <td class="px-4 py-3 font-semibold text-ink">
-                    {{ p.label }}
-                    <span class="text-[10px] text-[#617377] font-mono ml-1">{{ p.baku_mutu.unit }}</span>
-                  </td>
-                  <td class="px-4 py-3 text-center text-xs font-mono text-ink">
-                    <span v-if="p.baku_mutu.min !== null && p.baku_mutu.max !== null">{{ p.baku_mutu.min }} – {{ p.baku_mutu.max }}</span>
-                    <span v-else-if="p.baku_mutu.max !== null">≤ {{ p.baku_mutu.max }}</span>
-                    <span v-else-if="p.baku_mutu.min !== null">≥ {{ p.baku_mutu.min }}</span>
-                    <span v-else>—</span>
-                  </td>
-                  <td class="px-4 py-3 text-right font-mono text-ink">{{ p.stats.min !== null ? p.stats.min.toFixed(2) : '—' }}</td>
-                  <td class="px-4 py-3 text-right font-mono font-semibold text-ink">{{ p.stats.avg !== null ? p.stats.avg.toFixed(2) : '—' }}</td>
-                  <td class="px-4 py-3 text-right font-mono text-ink">{{ p.stats.max !== null ? p.stats.max.toFixed(2) : '—' }}</td>
-                  <td class="px-4 py-3 text-right">
-                    <span :class="['font-bold font-mono text-sm', p.compliance_pct >= 90 ? 'text-emerald-600' : p.compliance_pct >= 70 ? 'text-amber-500' : 'text-red-500']">
-                      {{ p.compliance_pct }}%
-                    </span>
-                  </td>
-                  <td class="px-4 py-3 text-center">
-                    <span class="text-xs font-semibold" :class="trendClass(p.trend)">
-                      <i :class="trendIcon(p.trend)"></i>
-                      {{ trendLabel(p.trend) }}
-                    </span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+          <section class="overflow-hidden rounded-xl border border-[#DCE6E6] bg-white" aria-label="Per hari">
+            <h3 class="border-b border-line px-4 py-3 text-[15px] font-bold text-ink sm:px-5">Rata-rata per hari</h3>
+            <DayTable :report="built" :site="shown.site.uid" />
+          </section>
+        </template>
 
-        <!-- Grafik Tren -->
-        <div class="bg-white border border-[#D7E0E1] rounded-lg p-5">
-          <h3 class="text-sm font-bold text-ink mb-4">Grafik Tren Harian</h3>
-          <VueApexCharts
-            v-if="trendChartOptions && report.daily_summary.length"
-            type="line"
-            height="280"
-            :options="trendChartOptions"
-            :series="trendChartSeries"
-          />
-          <div v-else class="text-center text-sm text-[#617377] py-6">Tidak ada data harian untuk ditampilkan.</div>
-        </div>
+        <section v-if="gaps.length || shortGaps" class="overflow-hidden rounded-xl border border-[#DCE6E6] bg-white" aria-label="Data yang tidak ada">
+          <div class="border-b border-line px-4 py-3 sm:px-5">
+            <h3 class="text-[15px] font-bold text-ink">Data yang tidak ada</h3>
+            <p class="mt-0.5 text-[13px] text-muted">Catatan tindak lanjut pada alarm logger ikut tampil di sini.</p>
+          </div>
+          <RecordList v-if="gaps.length" :rows="gaps" noun="jeda" />
+          <p v-if="shortGaps" class="px-4 py-2.5 text-[13px] text-muted sm:px-5" :class="gaps.length ? 'border-t border-line' : ''">{{ gaps.length ? 'Selain itu ada ' : '' }}{{ shortGaps }}</p>
+        </section>
 
-        <!-- Daftar Pelanggaran -->
-        <div v-if="report.violations.length" class="bg-white border border-[#D7E0E1] rounded-lg overflow-hidden">
-          <div class="px-5 py-4 border-b border-[#D7E0E1] flex items-center justify-between">
-            <h3 class="text-sm font-bold text-ink">Daftar Pelanggaran</h3>
-            <span class="text-xs font-mono text-[#617377]">{{ report.violations.length }} kejadian ditampilkan</span>
+        <section v-if="episodes.length" class="overflow-hidden rounded-xl border border-[#DCE6E6] bg-white" aria-label="Kejadian di luar baku mutu">
+          <div class="border-b border-line px-4 py-3 sm:px-5">
+            <h3 class="text-[15px] font-bold text-ink">Kejadian di luar baku mutu</h3>
+            <p class="mt-0.5 text-[13px] text-muted">Dilihat per bacaan, yang terlama lebih dulu. Rata-rata harinya bisa tetap memenuhi baku mutu.</p>
           </div>
-          <div class="overflow-x-auto max-h-64 overflow-y-auto">
-            <table class="w-full text-sm">
-              <thead class="bg-[#EEF2F3] sticky top-0">
-                <tr>
-                  <th class="text-left px-4 py-2.5 text-[10px] font-bold text-[#617377] uppercase tracking-wider">Waktu</th>
-                  <th class="text-left px-4 py-2.5 text-[10px] font-bold text-[#617377] uppercase tracking-wider">Parameter</th>
-                  <th class="text-right px-4 py-2.5 text-[10px] font-bold text-[#617377] uppercase tracking-wider">Nilai</th>
-                  <th class="text-right px-4 py-2.5 text-[10px] font-bold text-[#617377] uppercase tracking-wider">Batas</th>
-                  <th class="text-center px-4 py-2.5 text-[10px] font-bold text-[#617377] uppercase tracking-wider">Jenis</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-[#EEF2F3]">
-                <tr v-for="v in report.violations" :key="`${v.ts}-${v.field}`" class="hover:bg-red-50/20">
-                  <td class="px-4 py-2 font-mono text-xs text-[#617377]">{{ formatDate(v.ts, true, reportTz) }}</td>
-                  <td class="px-4 py-2 font-semibold text-ink">{{ PARAM_LABELS[v.field] || v.field }}</td>
-                  <td class="px-4 py-2 text-right font-mono text-red-600 font-bold">{{ v.value.toFixed(2) }}</td>
-                  <td class="px-4 py-2 text-right font-mono text-[#617377]">{{ v.limit.toFixed(2) }}</td>
-                  <td class="px-4 py-2 text-center">
-                    <span :class="['text-[10px] font-bold px-2 py-0.5 rounded uppercase', v.limit_type === 'above_max' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700']">
-                      {{ v.limit_type === 'above_max' ? 'Melewati' : 'Di bawah' }}
-                    </span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <div v-else class="bg-white border border-[#D7E0E1] rounded-lg p-4 text-center text-sm text-success font-semibold">
-          <i class="fas fa-check-circle mr-2"></i>Tidak ada pelanggaran baku mutu pada periode ini.
-        </div>
+          <RecordList :rows="episodes" noun="kejadian" />
+        </section>
 
-        <!-- Rekomendasi -->
-        <div class="bg-white border border-[#D7E0E1] rounded-lg p-5">
-          <h3 class="text-sm font-bold text-ink mb-4">Rekomendasi</h3>
-          <div class="space-y-2">
-            <div v-for="(rec, i) in recommendations" :key="i"
-              :class="['flex items-start gap-3 p-3 rounded-lg text-sm', recBgClass(rec.type)]">
-              <i :class="['shrink-0 mt-0.5', recIcon(rec.type)]"></i>
-              <span>{{ rec.text }}</span>
-            </div>
-            <div v-if="!recommendations.length" class="text-sm text-[#617377] text-center py-2">
-              Semua parameter dalam kondisi baik.
-            </div>
-          </div>
-        </div>
+        <p v-if="hasFigures" class="px-1 text-xs text-muted">{{ METHOD }}</p>
       </div>
     </div>
+    <p v-else-if="sitesLoaded && !loadError" class="rounded-xl border border-[#DCE6E6] bg-white px-5 py-10 text-center text-[13px] text-muted">
+      Belum ada lokasi yang bisa dilihat akun ini.
+    </p>
   </AppLayout>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
-import { jsPDF } from 'jspdf';
-import * as XLSX from 'xlsx';
-import VueApexCharts from 'vue3-apexcharts';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/PageHeader.vue';
+import ComplianceTable from '@/Components/Reports/ComplianceTable.vue';
+import DayTable from '@/Components/Reports/DayTable.vue';
+import MonthPicker from '@/Components/Reports/MonthPicker.vue';
+import RecordList from '@/Components/Reports/RecordList.vue';
 import { useApi } from '@/Composables/useApi';
 import { useAuth } from '@/Composables/useAuth';
 import { useToast } from '@/Composables/useToast';
-import { generateRecommendations } from '@/Utils/analysis';
-import { parseUTC, formatDate, formatNumber as formatNumberLocal } from '@/Utils/helpers';
+import { localDateISO } from '@/Utils/dashboardStatus.js';
+import { DEFAULT_ZONE, zoneName } from '@/Utils/history.js';
+import {
+  METHOD, amountRows, buildReport, coverageText, episodeRow, factTexts, gapRow, headline, longestFirst, parseView,
+  reportPeriod, runningUntil, shortGapsText, viewDates, viewQuery,
+} from '@/Utils/report.js';
+import logger from '@/Utils/logger';
 
-const { getSites, generateReport: apiGenerateReport, getCompleteness } = useApi();
+// The Laporan page: one site over one month (or a range of days), judged per day.
+// The view lives in the URL (?site=&month= or ?site=&from=&to=).
+const { generateReport, getSites } = useApi();
 const { filterSitesByUser } = useAuth();
 const toast = useToast();
+const route = useRoute();
+const router = useRouter();
 
-const MONTHS = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
-const PARAM_LABELS = { ph: 'pH', tss: 'TSS', cod: 'COD', nh3n: 'NH3-N', debit: 'Debit', temp: 'Temperatur' };
+const ACTION = 'flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#DCE6E6] bg-white px-3 text-xs font-semibold text-ink transition-colors hover:border-[#A9C4C5] hover:bg-[#F7FAFA] disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
+const TONE_ICON = { met: 'fas fa-check-circle text-ok', outside: 'fas fa-exclamation-circle', open: 'fas fa-circle-question text-muted' };
 
 const sites = ref([]);
-const report = ref(null);
+const sitesLoaded = ref(false);
+const shown = ref(null);       // the last answer with the site and period it belongs to
 const loading = ref(false);
-const completeness = ref(null);
+const loadError = ref('');     // what could not be loaded
+const saving = ref('');
+const nowTick = ref(Date.now());
 
-const reportTz = computed(() => report.value?.site?.timezone || 'Asia/Jakarta');
-const exportingPdf = ref(false);
-const reportRef = ref(null);
+const view = computed(() => parseView(route.query));
+// An address naming a site this account cannot see opens its first site instead.
+const site = computed(() => sites.value.find((item) => item.uid === view.value.site) ?? sites.value[0] ?? null);
+const timeZone = computed(() => site.value?.timezone || DEFAULT_ZONE);
+const today = computed(() => localDateISO(timeZone.value, new Date(nowTick.value)));
+const dates = computed(() => viewDates(view.value, timeZone.value, nowTick.value));
+const key = computed(() => (site.value ? `${site.value.uid} ${dates.value.from} ${dates.value.to}` : ''));
+const outdated = computed(() => shown.value?.key !== key.value);
 
-const now = new Date();
-const form = ref({
-  siteUid: '',
-  periodType: 'monthly',
-  month: now.getMonth() + 1,
-  year: now.getFullYear(),
-  dateFrom: '',
-  dateTo: '',
-});
+// Everything below describes the answer on screen, also while the next one loads.
+const built = computed(() => buildReport(shown.value.report, shown.value.dates));
+const hasFigures = computed(() => built.value.quality.length > 0 || built.value.flow !== null);
+const savable = computed(() => Boolean(shown.value) && !outdated.value && !saving.value && hasFigures.value);
+const outcome = computed(() => headline(built.value));
+const coverage = computed(() => coverageText(built.value));
+const facts = computed(() => factTexts(shown.value.report, built.value));
+const running = computed(() => runningUntil(shown.value.report, shown.value.dates));
+const amounts = computed(() => amountRows(built.value));
+const shortGaps = computed(() => shortGapsText(shown.value.report.short_gaps));
+const gaps = computed(() => shown.value.report.gaps.map((gap) => {
+  const row = gapRow(gap, shown.value.report);
+  return { key: row.key, title: row.span, detail: `${row.lasted}, ${row.missing}`, text: row.cause, note: row.note };
+}));
+const episodes = computed(() => longestFirst(shown.value.report.episodes.map((episode) => episodeRow(episode, shown.value.report))).map((row) => ({
+  key: row.key, title: `${row.label}, ${row.from}`, detail: `${row.lasted}${row.minutes ? `, ${row.count}` : ''}`, text: `${row.peak} (${row.limit})`, strong: true,
+})));
 
-const years = computed(() => {
-  const y = now.getFullYear();
-  return [y, y - 1, y - 2, y - 3];
-});
+const setView = (patch) => router.replace({ query: viewQuery({ ...view.value, ...patch }) });
 
-const getPeriodDates = () => {
-  if (form.value.periodType === 'monthly') {
-    const lastDay = new Date(form.value.year, form.value.month, 0).getDate();
-    const m = String(form.value.month).padStart(2, '0');
-    return { from: `${form.value.year}-${m}-01`, to: `${form.value.year}-${m}-${lastDay}` };
-  }
-  return { from: form.value.dateFrom, to: form.value.dateTo };
-};
-
-const doGenerateReport = async () => {
-  if (!form.value.siteUid) return;
-  const { from, to } = getPeriodDates();
-  if (!from || !to) { toast.error('Pilih periode terlebih dahulu'); return; }
+// Only the newest request may write: quick choices overlap.
+let newest = 0;
+async function load() {
+  if (!site.value) return;
+  const seq = ++newest;
+  const asked = { key: key.value, site: site.value, dates: dates.value };
   loading.value = true;
   try {
-    report.value = await apiGenerateReport({ site_uid: form.value.siteUid, period_from: from, period_to: to });
-    toast.success('Laporan berhasil dibuat');
-  } catch {
-    toast.error('Gagal membuat laporan');
-    report.value = null;
+    const report = await generateReport({ site_uid: asked.site.uid, period_from: asked.dates.from, period_to: asked.dates.to });
+    if (seq !== newest) return;
+    shown.value = { ...asked, report };
+    loadError.value = '';
+  } catch (e) {
+    if (seq !== newest) return;
+    logger.error('Failed to load the report:', e);
+    loadError.value = 'Laporan';
+    // Figures of another site or period must not stand in for this one.
+    if (outdated.value) shown.value = null;
   } finally {
-    loading.value = false;
+    if (seq === newest) loading.value = false;
   }
-};
+}
 
-// Recommendations using existing analysis utility
-const recommendations = computed(() => {
-  if (!report.value) return [];
-  const recs = [];
-  for (const p of report.value.parameters) {
-    if (p.stats.count === 0) continue;
-    const stats = { avg: p.stats.avg, min: p.stats.min, max: p.stats.max, stdDev: p.stats.std_dev, count: p.stats.count };
-    const compliance = { percentage: p.compliance_pct, compliantCount: Math.round(p.stats.count * p.compliance_pct / 100), total: p.stats.count };
-    const trend = { direction: p.trend, percentage: 0 };
-    const anomalies = { hasAnomalies: false, anomalies: [], count: 0 };
-    const paramRecs = generateRecommendations(p.field, stats, compliance, trend, anomalies);
-    recs.push(...paramRecs);
-  }
-  return recs.slice(0, 8);
-});
-
-// Status helpers
-const statusLabel = (s) => s === 'good' ? 'BAIK' : s === 'warning' ? 'PERHATIAN' : 'KRITIS';
-const statusBgClass = (s) => s === 'good' ? 'bg-emerald-50' : s === 'warning' ? 'bg-amber-50' : 'bg-red-50';
-const statusTextClass = (s) => s === 'good' ? 'text-emerald-600' : s === 'warning' ? 'text-amber-600' : 'text-red-600';
-const statusBgBarClass = (s) => s === 'good' ? 'bg-emerald-500' : s === 'warning' ? 'bg-amber-400' : 'bg-red-500';
-
-const trendLabel = (t) => t === 'increasing' ? 'Naik' : t === 'decreasing' ? 'Turun' : 'Stabil';
-const trendIcon = (t) => t === 'increasing' ? 'fas fa-arrow-up' : t === 'decreasing' ? 'fas fa-arrow-down' : 'fas fa-minus';
-const trendClass = (t) => t === 'increasing' ? 'text-red-500' : t === 'decreasing' ? 'text-[#0E7C86]' : 'text-[#617377]';
-
-const recBgClass = (type) => ({ danger: 'bg-red-50 text-red-700', warning: 'bg-amber-50 text-amber-700', info: 'bg-[#E4F1F2] text-[#0A5A62]', success: 'bg-emerald-50 text-emerald-700' }[type] || 'bg-[#EEF2F3] text-ink');
-const recIcon = (type) => ({ danger: 'fas fa-exclamation-circle text-red-500', warning: 'fas fa-exclamation-triangle text-amber-500', info: 'fas fa-info-circle text-[#0E7C86]', success: 'fas fa-check-circle text-emerald-500' }[type] || 'fas fa-circle text-[#617377]');
-
-// Trend chart
-const TREND_COLORS = { ph: '#3b82f6', tss: '#0ea5e9', cod: '#6366f1', nh3n: '#10b981', debit: '#14b8a6', temp: '#f97316' };
-
-const trendChartSeries = computed(() => {
-  if (!report.value?.daily_summary?.length) return [];
-  return Object.entries(PARAM_LABELS).map(([field, label]) => ({
-    name: label,
-    data: report.value.daily_summary.map(d => d[`${field}_avg`] ?? null),
-  })).filter(s => s.data.some(v => v !== null));
-});
-
-const trendChartOptions = computed(() => {
-  if (!report.value?.daily_summary?.length) return null;
-  return {
-    chart: { type: 'line', toolbar: { show: false }, zoom: { enabled: false }, background: 'transparent' },
-    colors: Object.values(TREND_COLORS),
-    stroke: { curve: 'smooth', width: 2 },
-    xaxis: {
-      categories: report.value.daily_summary.map(d => d.date),
-      labels: { style: { fontSize: '10px' }, rotate: -30 },
-    },
-    yaxis: { labels: { style: { fontSize: '10px' } } },
-    legend: { position: 'top', fontSize: '11px' },
-    tooltip: { shared: true, intersect: false },
-    grid: { borderColor: '#f1f5f9' },
-  };
-});
-
-// Export Excel
-const exportExcel = () => {
-  if (!report.value) return;
-  const rows = report.value.daily_summary.map(d => ({
-    'Tanggal': d.date,
-    'pH': d.ph_avg,
-    'TSS (mg/L)': d.tss_avg,
-    'COD (mg/L)': d.cod_avg,
-    'NH3-N (mg/L)': d.nh3n_avg,
-    'Debit (L/min)': d.debit_avg,
-    'Temperatur (°C)': d.temp_avg,
-  }));
-  const ws = XLSX.utils.json_to_sheet(rows);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Data Harian');
-  const filename = `laporan-${report.value.site.uid}-${report.value.period.from}.xlsx`;
-  XLSX.writeFile(wb, filename);
-  toast.success('File Excel berhasil diunduh');
-};
-
-// Export PDF using jsPDF
-const exportPdf = async () => {
-  if (!report.value || exportingPdf.value) return;
-  exportingPdf.value = true;
+async function loadSites() {
   try {
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    const pageW = pdf.internal.pageSize.getWidth();
-    let y = 20;
+    const answer = await getSites({ per_page: 100 });
+    sites.value = filterSitesByUser(answer?.items || (Array.isArray(answer) ? answer : []));
+    sitesLoaded.value = true;
+    loadError.value = '';
+  } catch (e) {
+    logger.error('Failed to load sites:', e);
+    loadError.value = 'Daftar lokasi';
+  }
+}
 
-    pdf.setFontSize(14);
-    pdf.setFont(undefined, 'bold');
-    pdf.text('LAPORAN PEMANTAUAN KUALITAS AIR LIMBAH', pageW / 2, y, { align: 'center' });
-    y += 7;
-    pdf.setFontSize(11);
-    pdf.text(report.value.site.company_name, pageW / 2, y, { align: 'center' });
-    y += 5;
-    pdf.setFont(undefined, 'normal');
-    pdf.setFontSize(9);
-    pdf.text(`Lokasi: ${report.value.site.name}  |  Periode: ${report.value.period.label}`, pageW / 2, y, { align: 'center' });
-    y += 5;
-    pdf.text(`Dibuat: ${parseUTC(report.value.generated_at).toLocaleDateString('id-ID', { dateStyle: 'long', timeZone: reportTz.value })}`, pageW / 2, y, { align: 'center' });
-    y += 10;
+async function refresh() {
+  if (!sites.value.length) await loadSites(); // the watcher below loads the rest
+  else {
+    const before = key.value;
+    nowTick.value = Date.now();
+    if (key.value === before) await load(); // past the end of a month the watcher does it
+  }
+}
 
-    pdf.setFont(undefined, 'bold');
-    pdf.setFontSize(11);
-    pdf.text('Ringkasan Kepatuhan', 15, y);
-    y += 6;
-    pdf.setFont(undefined, 'normal');
-    pdf.setFontSize(9);
-    pdf.text(`Kepatuhan Keseluruhan: ${report.value.summary.compliance_overall}% (${statusLabel(report.value.summary.overall_status)})`, 15, y);
-    y += 5;
-    pdf.text(`Total Data: ${report.value.summary.total_records.toLocaleString('id-ID')} records  |  Pelanggaran: ${report.value.violations.length}`, 15, y);
-    y += 10;
-
-    pdf.setFont(undefined, 'bold');
-    pdf.setFontSize(11);
-    pdf.text('Tabel Hasil Pengukuran', 15, y);
-    y += 6;
-    pdf.setFontSize(8);
-    const headers = ['Parameter', 'Baku Mutu', 'Min', 'Rata-Rata', 'Maks', 'Kepatuhan', 'Tren'];
-    const colWidths = [28, 28, 20, 22, 20, 22, 18];
-    let x = 15;
-    pdf.setFont(undefined, 'bold');
-    headers.forEach((h, i) => { pdf.text(h, x, y); x += colWidths[i]; });
-    y += 5;
-    pdf.setFont(undefined, 'normal');
-    for (const p of report.value.parameters) {
-      if (y > 260) { pdf.addPage(); y = 20; }
-      x = 15;
-      const bm = p.baku_mutu.max !== null ? `<= ${p.baku_mutu.max}` : p.baku_mutu.min !== null ? `>= ${p.baku_mutu.min}` : '-';
-      const row = [
-        `${p.label} (${p.baku_mutu.unit})`,
-        bm,
-        p.stats.min !== null ? p.stats.min.toFixed(2) : '-',
-        p.stats.avg !== null ? p.stats.avg.toFixed(2) : '-',
-        p.stats.max !== null ? p.stats.max.toFixed(2) : '-',
-        `${p.compliance_pct}%`,
-        trendLabel(p.trend),
-      ];
-      row.forEach((v, i) => { pdf.text(String(v), x, y); x += colWidths[i]; });
-      y += 5;
-    }
-
-    const filename = `laporan-${report.value.site.uid}-${report.value.period.from}.pdf`;
-    pdf.save(filename);
-    toast.success('PDF berhasil diunduh');
-  } catch {
-    toast.error('Gagal membuat PDF');
+async function save(kind) {
+  if (!savable.value) return;
+  saving.value = kind;
+  try {
+    // The file makers weigh as much as the rest of the page: fetched when asked for.
+    const files = await import('@/Utils/reportExport.js');
+    files[`save${kind}`]({ report: shown.value.report, dates: shown.value.dates });
+    toast.success(`Laporan tersimpan ke ${kind === 'Pdf' ? 'PDF' : 'Excel'}.`);
+  } catch (e) {
+    logger.error('Report export failed:', e);
+    toast.error(`File ${kind === 'Pdf' ? 'PDF' : 'Excel'} belum bisa dibuat. Muat ulang halaman, lalu coba lagi.`);
   } finally {
-    exportingPdf.value = false;
+    saving.value = '';
   }
-};
+}
 
-onMounted(async () => {
-  try {
-    const res = await getSites({ per_page: 100 });
-    const list = Array.isArray(res) ? res : (res?.items || res?.data || []);
-    sites.value = filterSitesByUser(list);
-    if (sites.value.length > 0) form.value.siteUid = sites.value[0].uid;
-  } catch {
-    sites.value = [];
-  }
-
-  try {
-    completeness.value = await getCompleteness(720);
-  } catch {
-    completeness.value = null;
-  }
-});
+watch(key, load);
+onMounted(loadSites);
 </script>

@@ -110,7 +110,7 @@ import { useApi } from '@/Composables/useApi';
 import { useAuth } from '@/Composables/useAuth';
 import { useToast } from '@/Composables/useToast';
 import {
-  MAX_DAYS, asRule, changeText, chosenParameter, countText, dayPattern, momentText, parameters, parseView, patternText,
+  MAX_DAYS, amountText, asRule, changeText, chosenParameter, countText, dayPattern, momentText, parameters, parseView, patternText,
   periodCells, receivedText, unfittedText, verdictText, viewQuery, withUnit,
 } from '@/Utils/analytics.js';
 import { localDateISO } from '@/Utils/dashboardStatus.js';
@@ -179,7 +179,7 @@ const numbers = computed(() => {
     { label: 'Tertinggi', value: withUnit(max.value, param.value), note: momentText(max.ts, zone) },
     { label: 'Terendah', value: withUnit(min.value, param.value), note: momentText(min.ts, zone) },
     { label: 'Nilai yang biasa', value: `${valueText(p5)} – ${valueText(p95)}`, note: '90% bacaan ada di rentang ini' },
-    ...(volume != null ? [{ label: 'Total volume', value: `${valueText(volume)} m³`, note: 'Tanpa jeda data > 15 menit' }] : []),
+    ...(volume != null ? [{ label: 'Total volume', value: `${amountText(volume)} m³`, note: 'Tanpa jeda data > 15 menit' }] : []),
     { label: 'Jumlah bacaan', value: countText(count), note: doubtful ? `${countText(doubtful)} lagi diragukan` : '' },
   ];
 });

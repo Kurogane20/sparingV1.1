@@ -2,7 +2,7 @@ const DEFAULT_TIMEZONE = 'Asia/Jakarta';
 const DEFAULT_SERIES = {
   ph: { label: 'pH', unit: '' },
   tss: { label: 'TSS', unit: 'mg/L' },
-  debit: { label: 'Debit', unit: 'L/min' },
+  debit: { label: 'Debit', unit: 'm³/menit' },
 };
 
 const SERIES_NAMES = {

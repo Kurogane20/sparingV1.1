@@ -34,7 +34,7 @@ def test_other_parameters_keep_the_short_limit():
 def test_a_slow_debit_may_stand_still_for_three_hours():
     assert check_flatline(_samples(178, 2.46), "debit") is None
     assert check_flatline(_samples(180, 2.46), "debit").reason == (
-        "Nilai Debit tidak berubah selama 3 jam (tetap 2,46 L/min)")
+        "Nilai Debit tidak berubah selama 3 jam (tetap 2,46 m³/menit)")
 
 
 def test_a_debit_of_zero_is_no_sensor_fault():
