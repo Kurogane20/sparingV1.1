@@ -20,6 +20,20 @@ export const FIELD_LABELS = Object.freeze({
   temp: 'Suhu',
 });
 
+// [min, max] fraction digits. pH keeps two so its digits don't jump between readings.
+const DIGITS = { ph: [2, 2], nh3n: [0, 2] };
+const formatters = new Map();
+export function readingText(value, field) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  const [min, max] = DIGITS[field] ?? [0, 1];
+  const key = `${min}:${max}`;
+  if (!formatters.has(key)) {
+    formatters.set(key, new Intl.NumberFormat('id-ID', { minimumFractionDigits: min, maximumFractionDigits: max }));
+  }
+  // Tiny negative noise (debit -0.04) would print as "-0".
+  return formatters.get(key).format(Number(value.toFixed(max)) === 0 ? 0 : value);
+}
+
 const finite = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 // /data/last and /alerts return naive UTC timestamps (MySQL); parseUTC reads
 // them as UTC rather than the browser's local time.

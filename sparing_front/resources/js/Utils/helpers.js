@@ -131,25 +131,6 @@ export function getStatusClass(status) {
 }
 
 /**
- * Get sensor status based on last seen time
- * @param {string|Date} lastSeen - Last seen timestamp
- * @param {number} thresholdMinutes - Minutes threshold for offline status
- * @returns {string} Status string
- */
-export function getSensorStatus(lastSeen, onlineMin = 90, warningMin = 150) {
-  if (!lastSeen) return 'unknown';
-  // parseUTC: API timestamps are naive UTC; new Date() alone would misread them
-  // as local (WIB), skewing the age by 7 hours. Thresholds match the backend
-  // (hourly-burst ingest: online < 90 min, warning < 150 min).
-  const d = parseUTC(lastSeen);
-  if (isNaN(d)) return 'unknown';
-  const diffMinutes = Math.floor((new Date() - d) / 60000);
-  if (diffMinutes < onlineMin) return 'online';
-  if (diffMinutes < warningMin) return 'warning';
-  return 'offline';
-}
-
-/**
  * Format number with thousand separators
  * @param {number} value - Number to format
  * @param {number} decimals - Number of decimal places

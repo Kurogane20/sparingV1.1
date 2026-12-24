@@ -153,9 +153,8 @@ const dashboardStubs = {
               events: [],
               event_total: 0,
             }),
-            getDevices: emptyList,
             getSites: emptyList,
-            getSensorHealth: emptyList,
+            getSensorCondition: async (uid) => (globalThis.__dashboardTestCondition ? globalThis.__dashboardTestCondition(uid) : { note: null, sensors: [] }),
             getCompliance: async () => null,
             getCompleteness: async () => null,
             getAlertCount: async () => ({ count: 0 }),
@@ -616,7 +615,7 @@ test('Dashboard exposes partial monitoring details and initial error retry witho
   });
   assert.match(partialHtml, /Data tidak lengkap/);
   assert.match(partialHtml, /Ada interval data yang hilang/);
-  assert.match(partialHtml, /Status Perangkat Sensor/);
+  assert.match(partialHtml, /Kondisi sensor/);
 
   const errorHtml = await renderDashboard({
     snapshot: null,
@@ -626,7 +625,7 @@ test('Dashboard exposes partial monitoring details and initial error retry witho
   assert.match(errorHtml, /Data gagal dimuat/);
   assert.match(errorHtml, /Koneksi pemantauan terputus\./);
   assert.match(errorHtml, /Coba Lagi/);
-  assert.match(errorHtml, /Status Perangkat Sensor/);
+  assert.match(errorHtml, /Kondisi sensor/);
 });
 
 test('Dashboard preserves numeric event IDs when synchronizing event focus', async () => {
@@ -1075,7 +1074,6 @@ test('DebitTrendChart tooltip keeps conflicting event current and nested Debit m
 test('Dashboard status band reads today and the month from compliance-daily', async () => {
   const today = localDateISO('Asia/Jakarta');
   const recent = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-  let state;
   const html = await renderDashboard({
     snapshot: sampleDebitSnapshot(),
     latestData: { ts: recent, ph: 7.2, tss: 19.5, debit: 0 },
@@ -1083,13 +1081,9 @@ test('Dashboard status band reads today and the month from compliance-daily', as
       alertRulesByField: { tss: { field: 'tss', danger_min: null, danger_max: 200, is_active: true } },
       complianceDays: [{ date: today, status: 'ok' }],
     },
-    inspect: (dashboardState) => { state = dashboardState; },
   });
   assert.match(html, /Patuh hari ini/);
   assert.match(html, /1 dari 1 hari patuh/);
-  const model = state.deviceColumns.find((column) => column.key === 'model');
-  assert.equal(model.format('Auto-provisioned'), 'Belum diatur');
-  assert.equal(model.format('YSI EXO2'), 'YSI EXO2');
 });
 
 test('Dashboard turns the band to a breach and offers operators a follow-up', async () => {
@@ -1121,7 +1115,7 @@ test('a viewer (client) does not get the devices & data layer', async () => {
   const html = await renderDashboard({ snapshot: sampleDebitSnapshot(), role: 'viewer' });
   assert.match(html, /aria-label="Status kepatuhan"/);
   assert.doesNotMatch(html, /Perangkat &amp; data/);
-  assert.doesNotMatch(html, /Status Perangkat Sensor/);
+  assert.doesNotMatch(html, /Kondisi sensor/);
 });
 
 test('completeness card shows the share of data due so far and where the day stands', async () => {
@@ -1259,6 +1253,26 @@ test('a slow reply for the previous site never lands on the newly selected one',
     assert.notEqual(state.latestData.value?.tss, 999);
   } finally {
     delete globalThis.__dashboardTestLatest;
+  }
+});
+
+test('the sensors of the previous site are never shown for the newly selected one', async () => {
+  let release;
+  globalThis.__dashboardTestCondition = (uid) => (uid === 'site-1'
+    ? new Promise((resolve) => { release = () => resolve({ note: 'site-1', sensors: [] }); })
+    : Promise.reject(new Error('unreachable')));
+  try {
+    let state;
+    await renderDashboard({ sites: TWO_SITES, snapshot: sampleDebitSnapshot(), inspect: (s) => { state = s; } });
+    const pending = state.loadSensorCondition();
+    state.selectSite('site-2');
+    release();
+    await pending;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(state.sensorCondition.value, null);
+    assert.equal(state.sensorConditionFailed.value, true);
+  } finally {
+    delete globalThis.__dashboardTestCondition;
   }
 });
 

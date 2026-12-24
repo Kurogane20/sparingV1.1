@@ -1,27 +1,26 @@
 <script setup>
 import { computed } from 'vue';
-import { FIELD_LABELS, localDateISO } from '@/Utils/dashboardStatus.js';
+import SensorConditions from '@/Components/Dashboard/SensorConditions.vue';
+import { localDateISO } from '@/Utils/dashboardStatus.js';
 import { formatDashboardTimestamp } from '@/Utils/dashboardTimeseries.js';
 import { parseUTC } from '@/Utils/helpers';
 
 // The dashboard's bottom row, rendered only for operators and admins: alarms
-// awaiting follow-up, the logger and its delivery, sensor health. The device
-// table fills the `devices` slot; anything else goes below in the default slot.
+// awaiting follow-up, the logger and its delivery, the condition of each
+// sensor. Anything else goes below in the default slot.
 const props = defineProps({
   logger: { type: Object, default: null }, // /logger/status row for this site
   activeAlerts: { type: Array, default: () => [] },
   // Total active alarms from /alerts/count; the list may be capped.
   activeCount: { type: Number, default: null },
   receivedToday: { type: Number, default: null },
+  sensorCondition: { type: Object, default: null }, // /sites/{uid}/sensor-condition
+  sensorConditionFailed: { type: Boolean, default: false },
   timezone: { type: String, default: 'Asia/Jakarta' },
   // "Now" (ms): a heartbeat from an earlier day keeps its date.
   now: { type: Number, default: () => Date.now() },
 });
 
-const SENSOR_FIELDS = ['ph', 'tss', 'cod', 'nh3n', 'debit'];
-const sensors = computed(() => SENSOR_FIELDS
-  .filter((field) => typeof props.logger?.[`${field}_ok`] === 'boolean')
-  .map((field) => ({ field, label: FIELD_LABELS[field], ok: props.logger[`${field}_ok`] })));
 // Only 'alive' is alive, as on the Loggers page; an unknown state is not healthy.
 const LOGGER_STATE = {
   alive: { text: 'hidup', cls: 'text-ok' },
@@ -48,8 +47,8 @@ const count = (value) => (typeof value === 'number' ? value : '—');
 <template>
   <section aria-label="Perangkat dan data" class="relative">
     <h3 class="sr-only">Perangkat &amp; data</h3>
-    <!-- The table joins the row only where all its columns fit; below that it gets its own. -->
-    <div class="grid gap-4 md:grid-cols-3" :class="$slots.devices ? 'min-[1440px]:grid-cols-[minmax(0,1fr)_minmax(0,1.16fr)_minmax(0,1fr)_minmax(0,3.12fr)]' : ''">
+    <!-- The sensors join the row only where their sentences fit; below that they get their own. -->
+    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,2.6fr)]">
       <div class="min-w-0 rounded-xl border border-[#DCE6E6] bg-white px-4 py-3.5">
         <h4 class="text-[12.5px] font-normal text-muted">Alarm</h4>
         <!-- Recording a follow-up moves an alarm from "active" to "acknowledged",
@@ -87,20 +86,13 @@ const count = (value) => (typeof value === 'number' ? value : '—');
         <p v-if="!logger" class="mt-1 text-[13px] text-muted">Logger belum mengirim status.</p>
       </div>
 
-      <div class="min-w-0 rounded-xl border border-[#DCE6E6] bg-white px-4 py-3.5">
-        <h4 class="mb-1 text-[12.5px] font-normal text-muted">Sensor</h4>
-        <dl v-if="sensors.length" class="text-[13px] text-ink">
-          <div v-for="sensor in sensors" :key="sensor.field" class="flex justify-between gap-3 py-[3px]">
-            <dt>{{ sensor.label }}</dt>
-            <dd class="flex items-center gap-2 font-semibold" :class="sensor.ok ? 'text-ok' : 'text-breach'">
-              <span class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></span>{{ sensor.ok ? 'normal' : 'bermasalah' }}
-            </dd>
-          </div>
-        </dl>
-        <p v-else class="text-[13px] text-muted">Logger belum mengirim status sensor.</p>
-      </div>
-
-      <div v-if="$slots.devices" class="min-w-0 md:col-span-3 min-[1440px]:col-span-1"><slot name="devices" /></div>
+      <SensorConditions
+        class="md:col-span-2 xl:col-span-1"
+        :condition="sensorCondition"
+        :failed="sensorConditionFailed"
+        :timezone="timezone"
+        :now="now"
+      />
     </div>
     <div v-if="$slots.default" class="mt-4 space-y-4"><slot /></div>
   </section>

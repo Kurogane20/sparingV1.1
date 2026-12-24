@@ -43,6 +43,12 @@ const OCTOBER = Array.from({ length: 31 }, (_, index) => ({
   date: `2026-10-${String(index + 1).padStart(2, '0')}`,
   status: index === 17 ? 'violation' : 'ok',
 }));
+const SENSOR = {
+  failed: { field: 'ph', state: 'problem', text: 'Gagal dibaca sejak 08:10 WIB', hint: 'Periksa kabel atau sensor pH.', value: null, ts: null },
+  normal: { field: 'tss', state: 'ok', text: 'Terbaca normal', hint: null, value: 5.9, ts: '2026-10-27T07:01:00Z' },
+  still: { field: 'debit', state: 'idle', text: 'Tidak ada aliran selama 7 jam 53 menit', hint: null, value: 0, ts: '2026-10-26T07:01:00Z' },
+  absent: { field: 'cod', state: 'not_installed', text: 'Tidak terpasang', hint: null, value: null, ts: null },
+};
 const bandFor = (latest, extra = {}) => bandState({ rules: RULES, latest, todayStatus: 'ok', now: NOW, ...extra });
 
 test('StatusBand says "Patuh hari ini" with the month and today\'s completeness', async () => {
@@ -244,7 +250,7 @@ test('ParameterStrip marks a reading close to its limit, in colour and in words'
   }
 });
 
-test('OpsPanel shows alarms awaiting follow-up, the logger and its delivery, and sensor health', async () => {
+test('OpsPanel shows alarms awaiting follow-up, the logger and its delivery, and each sensor', async () => {
   const OpsPanel = await load('OpsPanel');
   const html = await render(OpsPanel, {
     logger: {
@@ -253,9 +259,10 @@ test('OpsPanel shows alarms awaiting follow-up, the logger and its delivery, and
     },
     activeAlerts: [{ id: 1 }, { id: 2 }],
     receivedToday: 417,
+    sensorCondition: { note: null, sensors: [SENSOR.failed, SENSOR.normal, SENSOR.absent] },
     timezone: 'Asia/Jakarta',
     now: Date.parse('2026-10-27T07:05:00Z'),
-  }, { default: () => h('div', { 'data-test': 'slot' }, 'Tabel perangkat') });
+  }, { default: () => h('div', { 'data-test': 'slot' }, 'Parameter kelistrikan') });
   const content = text(html);
   assert.match(html, /aria-label="Perangkat dan data"/);
   assert.match(html, /Perangkat &amp; data/);
@@ -264,13 +271,47 @@ test('OpsPanel shows alarms awaiting follow-up, the logger and its delivery, and
   assert.match(content, /Antrean belum terkirim 3/);
   assert.match(content, /Kirim ke KLHK gagal/);
   assert.match(content, /Bacaan masuk hari ini 417/);
-  assert.match(content, /pH normal/);
-  assert.match(content, /COD bermasalah/);
+  assert.match(content, /Kondisi sensor/);
+  assert.match(content, /pH Gagal dibaca sejak 08:10 WIB/);
   assert.match(html, /data-test="slot"/);
+  // The logger's own yes/no per sensor is not repeated: it calls an unfitted COD broken.
+  assert.match(content, /COD Tidak terpasang/);
+  assert.doesNotMatch(content, /bermasalah/);
 
   const silent = text(await render(OpsPanel, { logger: null, activeAlerts: [], receivedToday: null }));
   assert.match(silent, /Logger belum mengirim status\./);
-  assert.match(silent, /Logger belum mengirim status sensor\./);
+});
+
+test('SensorConditions gives each sensor its condition, what to do, and its last value', async () => {
+  const SensorConditions = await load('SensorConditions');
+  const now = Date.parse('2026-10-27T07:05:00Z');
+  const html = await render(SensorConditions, {
+    condition: { note: null, sensors: [SENSOR.failed, SENSOR.normal, SENSOR.still, SENSOR.absent, { ...SENSOR.absent, field: 'nh3n' }] },
+    timezone: 'Asia/Jakarta', now,
+  });
+  const content = text(html);
+  assert.match(content, /Sensor Kondisi Nilai terakhir/);
+  assert.match(content, /pH Gagal dibaca sejak 08:10 WIB Periksa kabel atau sensor pH\. — /);
+  assert.match(content, /TSS Terbaca normal 5,9 mg\/L 14:01/);
+  assert.match(content, /Debit Tidak ada aliran selama 7 jam 53 menit 0 L\/min 26 Okt 2026 • 14:01/);
+  assert.match(content, /COD, NH₃-N Tidak terpasang/);
+  assert.equal(html.match(/<tr/g).length, 5, 'a heading, three sensors and one row for all that are not fitted');
+});
+
+test('SensorConditions says once why nothing recent is known, and never guesses', async () => {
+  const SensorConditions = await load('SensorConditions');
+  const show = async (props) => text(await render(SensorConditions, { timezone: 'Asia/Jakarta', now: NOW, ...props }));
+  const dead = await show({ condition: {
+    note: 'Logger mati sejak 10 Okt 01:56 WIB. Yang tampil adalah bacaan terakhirnya.',
+    sensors: [{ ...SENSOR.normal, state: 'unknown', text: 'Tidak diketahui', hint: 'Sebelum itu: nilai tidak berubah selama 6 jam 53 menit' }],
+  } });
+  assert.equal(dead.match(/Logger mati sejak/g).length, 1);
+  assert.match(dead, /TSS Tidak diketahui Sebelum itu: nilai tidak berubah selama 6 jam 53 menit/);
+  assert.doesNotMatch(dead, /normal/);
+
+  assert.match(await show({ condition: null }), /Memuat kondisi sensor/);
+  assert.match(await show({ condition: null, failed: true }), /Kondisi sensor belum bisa dimuat/);
+  assert.match(await show({ condition: { note: null, sensors: [] } }), /Belum ada bacaan dari lokasi ini/);
 });
 
 test('OpsPanel never shows an unknown logger as healthy and dates an old heartbeat', async () => {
