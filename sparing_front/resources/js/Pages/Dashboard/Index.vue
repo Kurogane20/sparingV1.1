@@ -92,6 +92,7 @@
         :received-today="completenessKpi?.actual ?? null"
         :sensor-condition="sensorCondition"
         :sensor-condition-failed="sensorConditionFailed"
+        :site-uid="selectedSiteUid"
         :timezone="siteTz"
         :now="nowTick"
       >
@@ -123,6 +124,7 @@
 
 <script setup>
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import VueApexCharts from 'vue3-apexcharts';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/PageHeader.vue';
@@ -159,6 +161,8 @@ const {
   getDashboardTimeseries, followupAlert, getAlertCount,
 } = useApi();
 const toast = useToast();
+const route = useRoute();
+const router = useRouter();
 const { filterSitesByUser, isOperator } = useAuth();
 // Operators and admins get the devices & data layer and the follow-up action;
 // viewers (clients) do not. Presentation only: the API scopes the data itself.
@@ -395,8 +399,9 @@ const loadSites = async () => {
     let list = response?.items || (Array.isArray(response) ? response : response?.data || []);
     sites.value = filterSitesByUser(list);
     if (sites.value.length > 0) {
-      selectedSiteUid.value = sites.value[0].uid;
-      currentSite.value     = sites.value[0];
+      // ?site= names the one a link from another page is about.
+      currentSite.value     = sites.value.find((site) => site.uid === route.query.site) ?? sites.value[0];
+      selectedSiteUid.value = currentSite.value.uid;
     }
   } catch (e) {
     logger.error('Failed to load sites:', e);
@@ -433,6 +438,7 @@ const onSiteChange = async () => {
 
 const selectSite = (uid) => {
   selectedSiteUid.value = uid;
+  router.replace({ query: { ...route.query, site: uid } });
   onSiteChange();
 };
 
