@@ -4,7 +4,8 @@ import { computed } from 'vue';
 // segments: output of completenessSegments().
 const props = defineProps({
   segments: { type: Object, default: null },
-  compact: { type: Boolean, default: false },
+  // The figures under the bar; without them the bar only fits next to its own words.
+  legend: { type: Boolean, default: true },
   // On the dashboard's dark status band.
   dark: { type: Boolean, default: false },
 });
@@ -34,7 +35,7 @@ const label = computed(() => `Hari ini: ${parts.value
       <div v-for="part in parts" :key="part.key" class="h-full" :class="part.bar" :style="{ width: `${part.width}%` }"></div>
     </div>
     <!-- The figures double as the key to the bar's colours. -->
-    <div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5" :class="[compact ? 'text-[10px]' : 'text-xs', dark ? '' : 'text-[#617377]']">
+    <div v-if="legend" class="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs" :class="dark ? '' : 'text-[#617377]'">
       <span v-for="part in parts" :key="part.key" class="inline-flex items-baseline gap-1.5" :class="part.text">
         <span class="h-[7px] w-[7px] shrink-0 rounded-[2px]" :class="part.bar" aria-hidden="true"></span>{{ part.count }} {{ part.word }}
       </span>
