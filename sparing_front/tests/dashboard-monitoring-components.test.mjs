@@ -284,16 +284,15 @@ test('ChartState renders an actionable initial error only as an alert', async ()
 
 test('ChartState preserves ready slot content during partial and stale states', async () => {
   const partial = await render(ChartState, {
-    state: 'partial', partialReasons: ['missing_intervals', 'event_limit_reached'], availability: 0,
+    state: 'partial', partialReasons: ['missing_intervals', 'events_truncated'], availability: 82.9,
   }, { default: () => h('div', { id: 'chart-snapshot' }, 'snapshot') });
   const stale = await render(ChartState, { state: 'stale', message: 'Jaringan putus' }, {
     default: () => h('div', { id: 'chart-snapshot' }, 'snapshot'),
   });
   assert.match(partial, /id="chart-snapshot"/);
-  assert.match(partial, /Data tidak lengkap/);
-  assert.match(partial, /Ada interval data yang hilang/);
-  assert.match(partial, /Jumlah event dibatasi/);
-  assert.match(partial, /Ketersediaan data: 0%/);
+  assert.match(partial, /Data periode ini 82,9% lengkap\./);
+  assert.match(partial, /Ada bacaan yang hilang, garisnya terputus di bagian itu\./);
+  assert.match(partial, /Kejadiannya terlalu banyak, jadi hanya sebagian yang tampil\./);
   assert.doesNotMatch(partial, /role="alert"/);
   assert.match(stale, /id="chart-snapshot"/);
   assert.match(stale, /Pembaruan gagal — menampilkan data terakhir/);
@@ -706,12 +705,22 @@ test('ChartState can leave the partial-data notice to a sibling chart', async ()
     state: 'partial', partialReasons: ['missing_intervals'], availability: 90.2, showPartialNotice: false,
   }, { default: () => h('div', { id: 'chart-snapshot' }, 'snapshot') });
   assert.match(html, /id="chart-snapshot"/);
-  assert.doesNotMatch(html, /Data tidak lengkap/);
+  assert.doesNotMatch(html, /Data periode ini/);
 
   const shown = await render(ChartState, { state: 'partial', partialReasons: [], availability: 90.2 }, {
     default: () => h('div', 'snapshot'),
   });
-  assert.match(shown, /Ketersediaan data: 90,2%/);
+  assert.match(shown, /Data periode ini 90,2% lengkap\./);
+});
+
+test('ChartState never prints an API code and does not call complete data incomplete', async () => {
+  const slot = { default: () => h('div', 'snapshot') };
+  const events = await render(ChartState, { state: 'partial', partialReasons: ['events_truncated', 'event_derivation_failed'], availability: 100 }, slot);
+  assert.doesNotMatch(events, /Data periode ini/);
+  assert.match(events, /Kejadiannya terlalu banyak/);
+  const unknown = await render(ChartState, { state: 'partial', partialReasons: ['brand_new_code'], availability: 100 }, slot);
+  assert.match(unknown, /Data periode ini tidak lengkap\./);
+  assert.doesNotMatch(unknown, /brand|Brand New/);
 });
 
 test('MonitoringEventList names parameters, formats values in Indonesian and hides empty intervals', async () => {

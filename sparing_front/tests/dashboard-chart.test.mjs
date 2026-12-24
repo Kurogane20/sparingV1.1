@@ -8,6 +8,7 @@ import * as VueRuntime from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import * as dashboardTimeseries from '../resources/js/Utils/dashboardTimeseries.js';
+import * as trendChart from '../resources/js/Utils/trendChart.js';
 import { localDateISO } from '../resources/js/Utils/dashboardStatus.js';
 
 process.env.BROWSERSLIST_IGNORE_OLD_DATA = 'true';
@@ -405,7 +406,9 @@ async function compileWaterClient() {
   code = code.replace(/import ApexChart from ['"]vue3-apexcharts['"];?/, 'const ApexChart = ApexChartStub;');
   code = code.replace(/import ChartState from ['"]\.\/ChartState\.vue['"];?/, 'const ChartState = ChartStateStub;');
   code = code.replace(/import ChartSummary from ['"]\.\/ChartSummary\.vue['"];?/, 'const ChartSummary = ChartSummaryStub;');
-  code = code.replace(/import \{([\s\S]*?)\} from ['"]@\/Utils\/dashboardTimeseries\.js['"];?/, (_match, bindings) => `const { ${importBindings(bindings)} } = dashboardTimeseries;`);
+  code = code.replace(/import TrendFacts from ['"]\.\/TrendFacts\.vue['"];?/, 'const TrendFacts = ChartSummaryStub;');
+  code = code.replace(/import \{([^}]*)\} from ['"]@\/Utils\/dashboardTimeseries\.js['"];?/, (_match, bindings) => `const { ${importBindings(bindings)} } = dashboardTimeseries;`);
+  code = code.replace(/import \{([^}]*)\} from ['"]@\/Utils\/trendChart\.js['"];?/, (_match, bindings) => `const { ${importBindings(bindings)} } = trendChart;`);
   code = code.replace('export default', 'return');
   const ChartStateStub = {
     props: ['state'],
@@ -419,8 +422,8 @@ async function compileWaterClient() {
   };
   const ChartSummaryStub = { setup() { return () => h('div'); } };
   const ApexChartStub = { setup() { return () => h('div'); } };
-  return new Function('VueRuntime', 'dashboardTimeseries', 'ApexChartStub', 'ChartStateStub', 'ChartSummaryStub', code)(
-    VueRuntime, dashboardTimeseries, ApexChartStub, ChartStateStub, ChartSummaryStub,
+  return new Function('VueRuntime', 'dashboardTimeseries', 'trendChart', 'ApexChartStub', 'ChartStateStub', 'ChartSummaryStub', code)(
+    VueRuntime, dashboardTimeseries, trendChart, ApexChartStub, ChartStateStub, ChartSummaryStub,
   );
 }
 
@@ -432,7 +435,9 @@ async function compileDebitClient() {
   code = code.replace(/import ApexChart from ['"]vue3-apexcharts['"];?/, 'const ApexChart = ApexChartStub;');
   code = code.replace(/import ChartState from ['"]\.\/ChartState\.vue['"];?/, 'const ChartState = ChartStateStub;');
   code = code.replace(/import ChartSummary from ['"]\.\/ChartSummary\.vue['"];?/, 'const ChartSummary = ChartSummaryStub;');
-  code = code.replace(/import \{([\s\S]*?)\} from ['"]@\/Utils\/dashboardTimeseries\.js['"];?/, (_match, bindings) => `const { ${importBindings(bindings)} } = dashboardTimeseries;`);
+  code = code.replace(/import TrendFacts from ['"]\.\/TrendFacts\.vue['"];?/, 'const TrendFacts = ChartSummaryStub;');
+  code = code.replace(/import \{([^}]*)\} from ['"]@\/Utils\/dashboardTimeseries\.js['"];?/, (_match, bindings) => `const { ${importBindings(bindings)} } = dashboardTimeseries;`);
+  code = code.replace(/import \{([^}]*)\} from ['"]@\/Utils\/trendChart\.js['"];?/, (_match, bindings) => `const { ${importBindings(bindings)} } = trendChart;`);
   code = code.replace('export default', 'return');
   const ChartStateStub = {
     props: ['state'], emits: ['retry'],
@@ -448,8 +453,8 @@ async function compileDebitClient() {
     props: ['options', 'series'],
     setup(props) { return () => h('apex-chart', { options: props.options, series: props.series }); },
   };
-  return new Function('VueRuntime', 'dashboardTimeseries', 'ApexChartStub', 'ChartStateStub', 'ChartSummaryStub', code)(
-    VueRuntime, dashboardTimeseries, ApexChartStub, ChartStateStub, ChartSummaryStub,
+  return new Function('VueRuntime', 'dashboardTimeseries', 'trendChart', 'ApexChartStub', 'ChartStateStub', 'ChartSummaryStub', code)(
+    VueRuntime, dashboardTimeseries, trendChart, ApexChartStub, ChartStateStub, ChartSummaryStub,
   );
 }
 
@@ -475,6 +480,8 @@ function chartProbe(html, name) {
   return JSON.parse(decodeURIComponent(match[1]));
 }
 
+const tooltipText = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
 // pH and TSS are separate single-axis charts.
 function waterProbes(html) {
   return { ph: chartProbe(html, 'ph'), tss: chartProbe(html, 'tss') };
@@ -494,14 +501,14 @@ function sampleSnapshot(overrides = {}) {
     },
     series: {
       ph: { label: 'pH', unit: '', points: [
-        { ts: '2026-08-24T23:55:00Z', value: 7.1, quality: 'Baik', bucket_min: 7, bucket_max: 7.2, count: 3 },
+        { ts: '2026-08-24T23:55:00Z', value: 7.1, min: 7, max: 7.2, count: 3 },
         { ts: '2026-08-25T00:00:00Z', value: null },
-        { ts: '2026-08-25T00:05:00Z', value: 7.2, quality: 'Baik' },
+        { ts: '2026-08-25T00:05:00Z', value: 7.2 },
       ] },
       tss: { label: 'TSS', unit: 'mg/L', precision: 1, points: [
-        { ts: '2026-08-24T23:55:00Z', value: 15.5, quality: 'Valid', bucket_min: 14, bucket_max: 16, count: 3 },
+        { ts: '2026-08-24T23:55:00Z', value: 15.5, min: 14, max: 16, count: 3 },
         { ts: '2026-08-25T00:00:00Z', value: null },
-        { ts: '2026-08-25T00:05:00Z', value: 19.5, quality: 'Valid' },
+        { ts: '2026-08-25T00:05:00Z', value: 19.5 },
       ] },
     },
     statistics: {
@@ -527,9 +534,9 @@ function sampleDebitSnapshot(overrides = {}) {
   const base = sampleSnapshot({
     series: {
       debit: { label: 'Debit', unit: 'L/min', precision: 2, points: [
-        { ts: '2026-08-24T23:55:00Z', value: 2.5, quality: 'Baik', bucket_min: 2.2, bucket_max: 2.8, count: 3 },
-        { ts: '2026-08-25T00:00:00Z', value: 0, quality: 'Baik' },
-        { ts: '2026-08-25T00:05:00Z', value: 120, quality: 'Baik' },
+        { ts: '2026-08-24T23:55:00Z', value: 2.5, min: 2.2, max: 2.8, count: 3 },
+        { ts: '2026-08-25T00:00:00Z', value: 0 },
+        { ts: '2026-08-25T00:05:00Z', value: 120 },
       ] },
     },
     statistics: {
@@ -613,8 +620,8 @@ test('Dashboard exposes partial monitoring details and initial error retry witho
     }),
     state: 'partial',
   });
-  assert.match(partialHtml, /Data tidak lengkap/);
-  assert.match(partialHtml, /Ada interval data yang hilang/);
+  assert.match(partialHtml, /Data periode ini tidak lengkap\./);
+  assert.match(partialHtml, /Ada bacaan yang hilang, garisnya terputus di bagian itu\./);
   assert.match(partialHtml, /Kondisi sensor/);
 
   const errorHtml = await renderDashboard({
@@ -793,13 +800,8 @@ test('WaterQualityTrendChart renders measurement-time live copy, response annota
   assert.ok([...ph.options.annotations.points, ...tss.options.annotations.points]
     .filter((point) => point.id.startsWith('current-')).every((point) => point.label === undefined));
   assert.equal(tss.options.annotations.points.find((point) => point.id === 'evt-tss').marker.size, 9);
-  assert.match(ph.tooltip, /25 Agu 2026 • 06:55/);
-  assert.match(ph.tooltip, /pH:<\/strong> 7,10/);
-  assert.match(ph.tooltip, /Resolusi: 5 menit/);
-  assert.match(ph.tooltip, /Minimum: 7,00/);
-  assert.match(ph.tooltip, /Kualitas: Baik/);
-  assert.match(tss.tooltip, /TSS:<\/strong> 15,5 mg\/L/);
-  assert.doesNotMatch(ph.tooltip, /TSS:<\/strong>/, 'each chart explains its own parameter');
+  assert.equal(tooltipText(ph.tooltip), '25 Agu 2026, 06:55–07:00 WIB 7,10 Rata-rata 3 bacaan (7,00–7,20) Dalam baku mutu (6–9)');
+  assert.equal(tooltipText(tss.tooltip), '25 Agu 2026, 06:55–07:00 WIB 15,5 mg/L Rata-rata 3 bacaan (14,0–16,0) Dalam baku mutu (maks. 30)');
 });
 
 test('WaterQualityTrendChart formats x-axis labels in the response timezone', async () => {
@@ -814,17 +816,15 @@ test('WaterQualityTrendChart formats x-axis labels in the response timezone', as
 test('WaterQualityTrendChart uses truthful historical copy, escaped missing-value tooltip, responsive options, and reduced motion', async () => {
   const snapshot = sampleSnapshot({
     meta: { date_from: '2026-08-23T00:00:00Z', date_to: '2026-08-24T00:00:00Z', generated_at: '2026-08-25T00:11:00Z', resolution_seconds: 3600 },
-    series: { ph: { points: [{ ts: '2026-08-24T00:00:00Z', value: null, quality: '<img src=x>' }] }, tss: { points: [{ ts: '2026-08-24T00:00:00Z', value: null }] } },
+    series: { ph: { points: [{ ts: '2026-08-24T00:00:00Z', value: null }] }, tss: { points: [{ ts: '2026-08-24T00:00:00Z', value: null }] } },
     statistics: { ph: { current: null, current_ts: null, status: 'no_data', status_label: 'Tidak Ada Data', availability_pct: 0 }, tss: { current: null, current_ts: null, status: 'no_data', status_label: 'Tidak Ada Data', availability_pct: 0 } },
   });
   const html = await renderWater(snapshot, { reducedMotion: true });
   const { ph, tss } = waterProbes(html);
   assert.doesNotMatch(html, /Real-time/);
   assert.match(html, /Resolusi 1 jam/);
-  assert.match(ph.tooltip, /Data Tidak Tersedia/);
-  assert.match(ph.tooltip, /&lt;img src=x&gt;/);
-  assert.doesNotMatch(ph.tooltip, /<img src=x>/);
-  assert.match(tss.tooltip, /Kualitas: Tidak Tersedia/);
+  assert.equal(tooltipText(ph.tooltip), '24 Agu 2026, 07:00 WIB Tidak ada bacaan');
+  assert.equal(tooltipText(tss.tooltip), '24 Agu 2026, 07:00 WIB Tidak ada bacaan');
   for (const probe of [ph, tss]) {
     assert.equal(probe.options.chart.animations.enabled, false);
     assert.equal(Array.isArray(probe.options.responsive), true);
@@ -842,18 +842,18 @@ test('WaterQualityTrendChart tooltips read the hovered point of their own chart 
         { ts: '2026-08-25T00:05:00Z', value: 7.3 },
       ] },
       tss: { unit: 'g/L', precision: 1, points: [
-        { ts: '2026-08-25T00:05:00Z', value: 20.4, quality: 'Valid' },
+        { ts: '2026-08-25T00:05:00Z', value: 20.4 },
       ] },
     },
   });
   const { ph, tss } = waterProbes(await renderWater(snapshot));
-  assert.match(ph.tooltips[1], /pH:<\/strong> 7,30/);
+  assert.match(tooltipText(ph.tooltips[1]), /WIB 7,30 Dalam baku mutu/);
   assert.doesNotMatch(ph.tooltips[1], /15[.,]5/);
-  assert.match(tss.tooltips[0], /TSS:<\/strong> 20,4 g\/L/);
+  assert.match(tooltipText(tss.tooltips[0]), /WIB 20,4 g\/L /);
   assert.equal(tss.axes[0].title.text, 'TSS (g/L)');
 });
 
-test('WaterQualityTrendChart renders exact metadata, matching event context, and truthful fallback subtitles', async () => {
+test('WaterQualityTrendChart renders exact metadata and truthful fallback subtitles', async () => {
   const liveWithoutMeasurement = await renderWater(sampleSnapshot({
     statistics: { ph: { current: null, current_ts: null }, tss: { current: null, current_ts: null } },
   }));
@@ -863,17 +863,6 @@ test('WaterQualityTrendChart renders exact metadata, matching event context, and
     meta: { date_from: '2026-08-23T00:00:00Z', date_to: '2026-08-24T00:00:00Z', generated_at: '2026-08-25T00:11:00Z', resolution_seconds: 90 },
   }));
   assert.match(historical, /Periode 23 Agu 2026 – 24 Agu 2026 • Resolusi 90 detik/);
-
-  const { ph } = waterProbes(await renderWater(sampleSnapshot()));
-  assert.match(ph.tooltip, /Event: pH perlu diperiksa/);
-  assert.match(ph.tooltip, /Nilai saat ini: 7,1/);
-  assert.match(ph.tooltip, /Baseline: 7/);
-  assert.match(ph.tooltip, /Perubahan: 0,1/);
-  assert.match(ph.tooltip, /Persentase: 1,4%/);
-  assert.match(ph.tooltip, /Interval: 5 menit/);
-  assert.match(ph.tooltip, /TSS event: 15,5/);
-  assert.match(ph.tooltip, /Debit event: 0/);
-  assert.match(ph.tooltip, /Jumlah bucket: 3/);
 });
 
 test('WaterQualityTrendChart forwards retry from its composed stale ChartState', async () => {
@@ -908,7 +897,7 @@ test('DebitTrendChart keeps one Debit series and one linear axis across empty, z
 
 test('DebitTrendChart renders response-based flow summary, live and historical timestamps, escaped tooltip, events, and accessible retry', async () => {
   const snapshot = sampleDebitSnapshot({
-    series: { debit: { unit: 'm³/jam', points: [{ ts: '2026-08-24T23:55:00Z', value: 0, quality: '<img src=x>', bucket_min: 0, bucket_max: 0, count: 3 }] } },
+    series: { debit: { unit: 'm³/jam', points: [{ ts: '2026-08-24T23:55:00Z', value: 0, min: 0, max: 0, count: 3 }] } },
     statistics: { debit: { current: 0, current_ts: '2026-08-24T23:55:00Z', status: 'no_flow', status_label: 'No Flow', status_reason: 'Pompa berhenti', status_severity: 'warning', flow_state: 'no_flow', current_quality: 'Baik', availability_pct: 100 } },
   });
   const html = await renderDebit(snapshot, { focusedEventId: 'evt-flow', state: 'stale', stale: true, reducedMotion: true });
@@ -921,11 +910,8 @@ test('DebitTrendChart renders response-based flow summary, live and historical t
   assert.match(html, /Tidak ada aliran/);
   assert.match(html, /Grafik tren debit air limbah/);
   assert.match(html, /Coba Lagi/);
-  assert.match(probe.tooltip, /Data Tidak Tersedia|0,00 m³\/jam/);
-  assert.match(probe.tooltip, /&lt;img src=x&gt;/);
-  assert.match(probe.tooltip, /Resolusi: 5 menit/);
-  assert.match(probe.tooltip, /Status: No Flow/);
-  assert.match(probe.tooltip, /Kualitas: &lt;img src=x&gt;/);
+  assert.match(tooltipText(probe.tooltip), /06:55–07:00 WIB 0,00 m³\/jam Rata-rata 3 bacaan/);
+  assert.doesNotMatch(tooltipText(probe.tooltip), /No Flow/, 'the latest status says nothing about an earlier reading');
   assert.deepEqual(probe.options.annotations.points.filter((point) => point.id === 'evt-flow').map((point) => [point.seriesIndex, point.yAxisIndex, point.y]), [[0, 0, 0]]);
   assert.deepEqual(probe.options.annotations.points.filter((point) => point.id === 'evt-low-tss').map((point) => [point.seriesIndex, point.yAxisIndex, point.y]), [[0, 0, 120]]);
   assert.equal(probe.options.annotations.points.find((point) => point.id === 'evt-flow').marker.size, 9);
@@ -1011,7 +997,7 @@ test('DebitTrendChart keeps global data, logger, operation, and fieldless sensor
   assert.equal(probe.options.annotations.xaxis.every((annotation) => annotation.y === undefined), true);
 });
 
-test('DebitTrendChart uses distinct flow event shapes and preserves typed low-flow TSS tooltip context', async () => {
+test('DebitTrendChart uses distinct flow event shapes and names the events of the hovered moment', async () => {
   const events = [
     { id: 'drop', ts: '2026-08-24T23:55:00Z', field: 'debit', type: 'flow_drop', label: 'Turun', context: { debit: { value: 2.5 } } },
     { id: 'none', ts: '2026-08-25T00:00:00Z', field: 'debit', type: 'no_flow', label: 'Tidak ada', context: { debit: { value: 0 } } },
@@ -1021,12 +1007,7 @@ test('DebitTrendChart uses distinct flow event shapes and preserves typed low-fl
   const probe = debitProbe(await renderDebit(sampleDebitSnapshot({ events })));
   const shapes = Object.fromEntries(probe.options.annotations.points.filter((annotation) => events.some((event) => event.id === annotation.id)).map((annotation) => [annotation.id, annotation.marker.shape]));
   assert.deepEqual(shapes, { drop: 'triangle', none: 'square', restored: 'diamond', 'tss-check': 'star' });
-  assert.match(probe.tooltip, /Event: TSS &lt;periksa&gt;/);
-  assert.match(probe.tooltip, /Interval: 5 menit/);
-  assert.match(probe.tooltip, /TSS baseline: 10/);
-  assert.match(probe.tooltip, /TSS saat ini: 4/);
-  assert.match(probe.tooltip, /TSS perubahan: -6/);
-  assert.match(probe.tooltip, /TSS persentase: -60%/);
+  assert.match(probe.tooltip, /TSS &lt;periksa&gt;/);
 });
 
 test('DebitTrendChart renders focused Debit rapid-change events as exact point annotations with their own shape', async () => {
@@ -1040,36 +1021,8 @@ test('DebitTrendChart renders focused Debit rapid-change events as exact point a
   assert.equal(annotation.marker.shape, 'plus');
   assert.equal(annotation.marker.size, 9);
   assert.equal(annotation.marker.fillColor, '#0f766e');
-  assert.match(probe.tooltip, /Event: Debit &lt;cepat&gt;/);
+  assert.match(probe.tooltip, /Debit &lt;cepat&gt;: dari 12 menjadi 9/);
 });
-
-test('DebitTrendChart tooltip keeps escaped top-level and non-duplicate nested Debit rapid-change context', async () => {
-  const rapid = {
-    id: 'rapid-context', ts: '2026-08-24T23:55:00Z', field: 'debit', type: 'rapid_change', label: 'Perubahan <cepat>',
-    context: { baseline: 12, current: 9, delta: -3, percent: -25, points: 5, debit: { value: 9, flow_state: 'low_<flow>', baseline: 12, current: 8, delta: -4, percent: -33 }, interval_seconds: 300, tss: { baseline: 10, current: 4, delta: -6, percent: -60 } },
-  };
-  const probe = debitProbe(await renderDebit(sampleDebitSnapshot({ events: [rapid] })));
-  for (const expected of [
-    'Baseline event: 12', 'Nilai event saat ini: 9', 'Perubahan event: -3', 'Persentase event: -25%', 'Jumlah titik: 5',
-    'Status debit: low_&lt;flow&gt;', 'Debit saat ini: 8', 'Debit perubahan: -4', 'Debit persentase: -33%',
-    'TSS baseline: 10', 'TSS saat ini: 4', 'TSS perubahan: -6', 'TSS persentase: -60%', 'Interval: 5 menit',
-  ]) assert.match(probe.tooltip, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  assert.doesNotMatch(probe.tooltip, /Debit baseline: 12/);
-  assert.doesNotMatch(probe.tooltip, /Pengukuran Debit: 9,00 L\/min/);
-});
-
-test('DebitTrendChart tooltip keeps conflicting event current and nested Debit measurement as distinct values', async () => {
-  const compound = {
-    id: 'compound-conflict', ts: '2026-08-24T23:55:00Z', field: 'debit', type: 'rapid_change', label: 'Periksa <gabungan>',
-    context: { current: 47, debit: { value: 2.5, flow_state: 'low_flow' }, tss: { current: 47 }, interval_seconds: 300 },
-  };
-  const probe = debitProbe(await renderDebit(sampleDebitSnapshot({ events: [compound] })));
-  assert.match(probe.tooltip, /Nilai event saat ini: 47/);
-  assert.match(probe.tooltip, /Pengukuran Debit: 2,50 L\/min/);
-  assert.match(probe.tooltip, /Event: Periksa &lt;gabungan&gt;/);
-  assert.equal((probe.tooltip.match(/2,50 L\/min/g) ?? []).length >= 2, true);
-});
-
 
 test('Dashboard status band reads today and the month from compliance-daily', async () => {
   const today = localDateISO('Asia/Jakarta');
@@ -1170,9 +1123,7 @@ test('compact water chart draws only the requested field, without card, heading 
   assert.equal(bands.length, 1);
   assert.equal(bands[0].y, 18);
   assert.equal(bands[0].y2, tss.axes[0].max);
-  assert.ok(html.includes('Area arsir: di luar baku mutu'));
   assert.equal(bands[0].fillColor, '#F2C2AE');
-  assert.equal(bands[0].opacity, 0.3);
 });
 
 test('compact pH chart shades below the lower and above the upper limit', async () => {
@@ -1202,18 +1153,53 @@ test('compact debit chart drops its card heading and summary but keeps scale and
   assert.match(html, /data-debit-probe=/);
 });
 
-test('compact charts without a danger band show no shading legend', async () => {
-  const html = await renderWater(sampleSnapshot({ thresholds: { tss: { warning_max: 15 } } }), { compact: true, fields: ['tss'] });
-  assert.doesNotMatch(html, /Area arsir/);
+test('compact charts name every limit at its own line, beside the plot and inside it on a phone', async () => {
+  const thresholds = { ph: { warning_min: 6.5, warning_max: 8.5, danger_min: 6, danger_max: 9, regulation: 'Permen LHK 5/2014' } };
+  const html = await renderWater(sampleSnapshot({ thresholds }), { compact: true, fields: ['ph'] });
+  const { options } = chartProbe(html, 'ph');
+  const named = (annotations) => annotations.yaxis.filter((line) => line.label).map((line) => [line.y, line.label.text, line.label.textAnchor]);
+  assert.deepEqual(named(options.annotations), [
+    [9, 'Baku mutu 9', 'start'], [8.5, 'Peringatan 8,5', 'start'], [6.5, 'Peringatan 6,5', 'start'], [6, 'Baku mutu 6', 'start'],
+  ]);
+  const phone = chartProbe(await renderWater(sampleSnapshot({ thresholds }), { compact: true, phone: true, fields: ['ph'] }), 'ph').options;
+  assert.deepEqual(named(phone.annotations).map(([, , anchor]) => anchor), ['end', 'end', 'end', 'end']);
+  assert.ok(options.grid.padding.right > 90 && phone.grid.padding.right < 20);
+  // The lines speak for themselves, so no legend repeats them; the rule they come from stays.
+  assert.doesNotMatch(html, /Keterangan garis batas|Area arsir/);
+  assert.match(html, /Acuan: Permen LHK 5\/2014/);
+  assert.equal(options.xaxis.tooltip.enabled, false, 'the box at the pointer already names the time');
+  assert.equal(options.yaxis[0].title.text, '');
+});
+
+test('compact charts sum up the period and say what is still on its way', async () => {
+  const live = { generated_at: '2026-08-25T00:41:00Z', date_to: '2026-08-25T00:40:00Z' };
+  const html = await renderWater(sampleSnapshot({ meta: live }), { compact: true, fields: ['ph'] });
+  assert.match(html, /aria-label="Ringkasan periode"/);
+  assert.match(html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '), /Terendah 7,10 .*Rata-rata 7,15 .*Tertinggi 7,20/);
+  assert.match(html, /Bacaan sesudah 07:05 menunggu kiriman logger berikutnya/);
+  const shade = chartProbe(html, 'ph').options.annotations.xaxis.find((annotation) => annotation.id === 'pending');
+  assert.deepEqual([shade.x, shade.x2], [Date.parse('2026-08-25T00:10:00Z'), Date.parse('2026-08-25T00:40:00Z')]);
+  const debit = await renderDebit(sampleDebitSnapshot({ meta: live }), { compact: true });
+  assert.match(debit, /aria-label="Ringkasan periode"/);
+  assert.match(debit, /menunggu kiriman logger berikutnya/);
+});
+
+test('compact debit offers a second scale only when a spike is cut off, and no unknown flow status', async () => {
+  const calm = sampleDebitSnapshot({
+    series: { debit: { unit: 'L/min', points: [{ ts: '2026-08-24T23:55:00Z', value: 2.5 }, { ts: '2026-08-25T00:00:00Z', value: 2.4 }] } },
+    statistics: { debit: { current: 2.4, current_ts: '2026-08-25T00:00:00Z', status: 'normal' } },
+  });
+  const html = await renderDebit(calm, { compact: true });
+  assert.doesNotMatch(html, /Pilihan skala grafik debit|Status aliran:/);
 });
 
 test('compact debit is the only chart on screen, so it carries the partial-data notice', async () => {
   const partial = sampleDebitSnapshot({ meta: { is_partial: true, partial_reasons: ['missing_intervals'] } });
   const compact = await renderDebit(partial, { compact: true, state: 'partial' });
-  assert.match(compact, /Data tidak lengkap/);
+  assert.match(compact, /Data periode ini tidak lengkap\./);
   assert.match(compact, /data-chart-type="area"/);
   const full = await renderDebit(partial, { state: 'partial' });
-  assert.doesNotMatch(full, /Data tidak lengkap/);
+  assert.doesNotMatch(full, /Data periode ini/);
 });
 
 test('ParameterTrendChart shows one compact chart for the picked parameter', async () => {
