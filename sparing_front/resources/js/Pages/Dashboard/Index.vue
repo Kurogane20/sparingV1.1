@@ -90,6 +90,8 @@
         :active-alerts="activeAlerts"
         :active-count="activeAlertCount"
         :received-today="completenessKpi?.actual ?? null"
+        :sensor-condition="sensorCondition"
+        :sensor-condition-failed="sensorConditionFailed"
         :timezone="siteTz"
         :now="nowTick"
       >
@@ -106,30 +108,6 @@
             />
           </div>
         </div>
-
-        <template #devices>
-        <DataTable
-          dense
-          class="h-full"
-          title="Status Perangkat Sensor"
-          :data="devices"
-          :columns="deviceColumns"
-          :loading="devicesLoading"
-          empty-message="Tidak ada perangkat terdaftar"
-        >
-          <template #cell-status="{ row }">
-            <StatusBadge :status="getDeviceStatus(row)" :label="getDeviceStatusLabel(row)" />
-          </template>
-          <template #cell-last_seen="{ value }">
-            {{ getRelativeTime(value) }}
-          </template>
-          <template #cell-actions="{ row }">
-            <button @click="viewDeviceDetail(row)" class="rounded-md border border-[#DCE6E6] bg-white px-2.5 py-1 text-xs font-semibold text-ink transition-colors hover:border-[#A9C4C5] hover:bg-[#F7FAFA]">
-              Detail
-            </button>
-          </template>
-        </DataTable>
-        </template>
       </OpsPanel>
     </div>
 
@@ -140,47 +118,6 @@
       @submit="submitFollowup"
     />
 
-    <!-- ─── Device Detail Modal ─── -->
-    <Transition name="fade">
-      <div
-        v-if="showDeviceDetailModal && selectedDevice"
-        class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4"
-        @click.self="closeDeviceDetailModal"
-      >
-        <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl">
-          <div class="flex justify-between items-center mb-4">
-            <h3 class="text-base font-bold text-slate-800">Detail Perangkat</h3>
-            <button @click="closeDeviceDetailModal" class="text-slate-400 hover:text-slate-600 transition-colors">
-              <i class="fas fa-times"></i>
-            </button>
-          </div>
-          <div class="space-y-4">
-            <div class="bg-slate-50 rounded-xl p-4 grid grid-cols-2 gap-4">
-              <div>
-                <p class="text-xs text-slate-500 mb-0.5">ID Perangkat</p>
-                <p class="text-sm font-bold text-slate-800">#IOT-{{ String(selectedDevice.id).padStart(3, '0') }}</p>
-              </div>
-              <div>
-                <p class="text-xs text-slate-500 mb-0.5">Status</p>
-                <StatusBadge :status="getDeviceStatus(selectedDevice)" :label="getDeviceStatusLabel(selectedDevice)" />
-              </div>
-            </div>
-            <div class="grid grid-cols-2 gap-4 text-sm">
-              <div><p class="text-xs text-slate-500 mb-0.5">Nama</p><p class="font-medium text-slate-800">{{ selectedDevice.name }}</p></div>
-              <div><p class="text-xs text-slate-500 mb-0.5">Model</p><p class="font-medium text-slate-800">{{ deviceModelLabel(selectedDevice.model) }}</p></div>
-              <div><p class="text-xs text-slate-500 mb-0.5">Serial Number</p><p class="font-medium text-slate-800">{{ selectedDevice.serial_no || '-' }}</p></div>
-              <div><p class="text-xs text-slate-500 mb-0.5">Terakhir Update</p><p class="font-medium text-slate-800">{{ getRelativeTime(selectedDevice.last_seen) }}</p></div>
-            </div>
-            <div class="flex justify-end pt-3 border-t border-slate-100">
-              <button @click="closeDeviceDetailModal" class="px-4 py-2 text-sm bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200 transition-colors">
-                Tutup
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </Transition>
-
   </AppLayout>
 </template>
 
@@ -189,8 +126,6 @@ import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import VueApexCharts from 'vue3-apexcharts';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/PageHeader.vue';
-import StatusBadge from '@/Components/StatusBadge.vue';
-import DataTable from '@/Components/DataTable.vue';
 import AlertFollowupModal from '@/Components/AlertFollowupModal.vue';
 import { notifyAlarmsChanged } from '@/Utils/alarms.js';
 import PeriodFilter from '@/Components/Dashboard/PeriodFilter.vue';
@@ -207,7 +142,7 @@ import { useApi } from '@/Composables/useApi';
 import { useDashboardTimeseries } from '@/Composables/useDashboardTimeseries';
 import { useAuth } from '@/Composables/useAuth';
 import { useToast } from '@/Composables/useToast';
-import { getRelativeTime, getSensorStatus, getSensorUnit, parseUTC } from '@/Utils/helpers';
+import { getRelativeTime, getSensorUnit, parseUTC } from '@/Utils/helpers';
 import { buildSiteChips } from '@/Utils/siteStatus.js';
 import logger from '@/Utils/logger';
 
@@ -219,7 +154,7 @@ const colors = {
 };
 
 const {
-  getLatestData, getData, getDevices, getSites,
+  getLatestData, getData, getSites, getSensorCondition,
   getCompleteness, getComplianceDaily, getAlerts, getAlertRules, getLoggerStatus,
   getDashboardTimeseries, followupAlert, getAlertCount,
 } = useApi();
@@ -231,8 +166,8 @@ const canOperate = computed(() => Boolean(isOperator?.value));
 
 // ── State ──────────────────────────────────────────────────────
 const latestData      = ref(null);
-const devices         = ref([]);
-const devicesLoading  = ref(false);
+const sensorCondition = ref(null);
+const sensorConditionFailed = ref(false);
 const sites           = ref([]);
 const currentSite     = ref(null);
 const selectedSiteUid = ref('');
@@ -419,19 +354,6 @@ const completenessAsOf = computed(() => {
   return asOf ? formatDashboardTimestamp(asOf, siteTz.value, true) : '';
 });
 
-// Devices created automatically on first ingest carry an internal placeholder model.
-const deviceModelLabel = v => (!v || v === 'Auto-provisioned' ? 'Belum diatur' : v);
-
-// Device table columns
-const deviceColumns = [
-  { key: 'id',          label: 'ID',      format: v => `#IOT-${String(v).padStart(3, '0')}` },
-  { key: 'name',        label: 'Nama' },
-  { key: 'model',       label: 'Model',   format: deviceModelLabel },
-  { key: 'last_seen',   label: 'Terakhir Update' },
-  { key: 'status',      label: 'Status' },
-  { key: 'actions',     label: 'Aksi' },
-];
-
 // ── Auxiliary electrical chart ─────────────────────────────────
 const electricalOptions = computed(() => ({
   chart: { type: 'line', toolbar: { show: false }, zoom: { enabled: false }, animations: { enabled: true, speed: 800 }, fontFamily: 'Plus Jakarta Sans, sans-serif' },
@@ -494,6 +416,8 @@ const onSiteChange = async () => {
   activeAlertCount.value = null;
   completenessKpi.value = null;
   alertRulesByField.value = {};
+  sensorCondition.value = null;
+  sensorConditionFailed.value = false;
   statsLoaded.value = false;
   rulesError.value = false;
   latestError.value = false;
@@ -503,7 +427,7 @@ const onSiteChange = async () => {
     await loadTimeseries();
     return;
   }
-  await Promise.all([loadLatestData(), loadDevices(), loadMonitoringData(), loadAlertRules(), loadStats()]);
+  await Promise.all([loadLatestData(), loadSensorCondition(), loadMonitoringData(), loadAlertRules(), loadStats()]);
   if (seq === siteLoadSeq) statsLoaded.value = true;
 };
 
@@ -532,21 +456,19 @@ const loadLatestData = async () => {
   }
 };
 
-const loadDevices = async () => {
+const loadSensorCondition = async () => {
   const uid = selectedSiteUid.value || null;
-  // Only operators and admins see the device table.
+  // Only operators and admins see the devices & data layer.
   if (!uid || !canOperate.value) return;
-  devicesLoading.value = true;
   try {
-    const response = await getDevices({ site_uid: uid });
+    const condition = await getSensorCondition(uid);
     if (!stillCurrent(uid)) return;
-    let list = response?.items || (Array.isArray(response) ? response : response?.data || []);
-    // Backend now supplies real last_seen + status per device.
-    devices.value = list.filter(d => d.is_active !== false);
+    sensorCondition.value = condition;
+    sensorConditionFailed.value = false;
   } catch (e) {
-    if (stillCurrent(uid)) devices.value = [];
-  } finally {
-    if (stillCurrent(uid)) devicesLoading.value = false;
+    if (!stillCurrent(uid)) return;
+    sensorConditionFailed.value = true;
+    logger.error('Failed to load sensor condition:', e);
   }
 };
 
@@ -721,7 +643,7 @@ const manualRefresh = async () => {
   isRefreshing.value = true;
   try {
     await Promise.all([
-      loadMonitoringData(), loadLatestData(), loadDevices(),
+      loadMonitoringData(), loadLatestData(), loadSensorCondition(),
       loadAlertRules(), loadStats(), loadSitesStatus(),
     ]);
   } finally {
@@ -756,15 +678,6 @@ const submitFollowup = async ({ note }) => {
   }
 };
 
-// Trust the backend-computed status; fall back to deriving it from last_seen.
-const getDeviceStatus      = d => d.status || getSensorStatus(d.last_seen);
-const getDeviceStatusLabel = d => ({ online: 'Aktif', warning: 'Sleep', offline: 'Offline', unknown: 'Tidak diketahui' }[getDeviceStatus(d)] || 'Offline');
-
-const showDeviceDetailModal = ref(false);
-const selectedDevice        = ref(null);
-const viewDeviceDetail      = d => { selectedDevice.value = d; showDeviceDetailModal.value = true; };
-const closeDeviceDetailModal = () => { showDeviceDetailModal.value = false; selectedDevice.value = null; };
-
 // ── Lifecycle ───────────────────────────────────────────────────
 onMounted(async () => {
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -781,12 +694,13 @@ onMounted(async () => {
   }
   await loadSites();
   const seq = ++siteLoadSeq;
-  await Promise.all([loadLatestData(), loadDevices(), loadMonitoringData(), loadAlertRules(), loadStats()]);
+  await Promise.all([loadLatestData(), loadSensorCondition(), loadMonitoringData(), loadAlertRules(), loadStats()]);
   if (seq === siteLoadSeq) statsLoaded.value = true;
   loadSitesStatus();
   startTimeseriesPolling();
   refreshInterval = setInterval(() => {
     loadLatestData();
+    loadSensorCondition();
     loadStats();
     loadSitesStatus();
   }, 30000);
@@ -800,8 +714,3 @@ onUnmounted(() => {
   reducedMotionMediaQuery = null;
 });
 </script>
-
-<style scoped>
-.fade-enter-active, .fade-leave-active { transition: opacity 0.2s ease; }
-.fade-enter-from, .fade-leave-to       { opacity: 0; }
-</style>

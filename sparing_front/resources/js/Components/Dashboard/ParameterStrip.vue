@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import Sparkline from '@/Components/Sparkline.vue';
-import { isNearLimit, limitPosition } from '@/Utils/dashboardStatus.js';
+import { isNearLimit, limitPosition, readingText } from '@/Utils/dashboardStatus.js';
 
 // One card per parameter: the latest value, where it sits against the limit and
 // how it moved. pH, TSS and Debit pick the chart below; other readings (COD,
@@ -17,20 +17,6 @@ const props = defineProps({
   stale: { type: Boolean, default: false },
 });
 const emit = defineEmits(['update:modelValue']);
-
-// [min, max] fraction digits. pH keeps two so its digits don't jump between readings.
-const DIGITS = { ph: [2, 2], nh3n: [0, 2] };
-const formatters = new Map();
-function numberText(value, field) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
-  const [min, max] = DIGITS[field] ?? [0, 1];
-  const key = `${min}:${max}`;
-  if (!formatters.has(key)) {
-    formatters.set(key, new Intl.NumberFormat('id-ID', { minimumFractionDigits: min, maximumFractionDigits: max }));
-  }
-  // Tiny negative noise (debit -0.04) would print as "-0".
-  return formatters.get(key).format(Number(value.toFixed(max)) === 0 ? 0 : value);
-}
 
 const limitFormat = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
 function limitText(rule) {
@@ -60,7 +46,7 @@ const cells = computed(() => props.items.map((item) => {
     pos,
     selectable,
     selected: selectable && item.field === props.modelValue,
-    number: numberText(item.value, item.field),
+    number: readingText(item.value, item.field),
     showUnit: Boolean(item.unit) && hasValue,
     // undefined: the limits are not known (still loading or failed), which is not "tanpa baku mutu".
     limit: item.rule === undefined ? 'batas belum dimuat' : limitText(rule),

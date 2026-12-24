@@ -65,7 +65,7 @@ LISTS = {
 }
 # Reads of one site (or one thing of it); {x} is filled in per site.
 READS = [
-    "/sites/{uid}", "/sites/{uid}/sensor-health", "/sites/{uid}/monitoring-config",
+    "/sites/{uid}", "/sites/{uid}/sensor-health", "/sites/{uid}/sensor-condition", "/sites/{uid}/monitoring-config",
     "/sites/{uid}/stats/last-seen", "/sites/{uid}/metrics", "/data/last?site_uid={uid}",
     "/devices/{device}", "/devices/{device}/health", "/devices/{device}/maintenance",
     "/alert-rules?site_uid={uid}", "/alerts/{alert}",

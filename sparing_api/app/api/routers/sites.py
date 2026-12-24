@@ -6,7 +6,7 @@ from app.core.db import get_db
 from app.api.deps import SiteScope, get_site_scope, require_roles
 from app.models.models import AlertRule, OperationalRule, Site, SensorHealth, SiteMonitoringConfig, ViewerSite
 from app.schemas.site import SiteCreate, SiteUpdate, SiteOut, SiteDeviceKeyOut
-from app.schemas.sensor_health import SensorHealthOut
+from app.schemas.sensor_health import SensorConditionsOut, SensorHealthOut
 from app.schemas.monitoring import (
     FlowStateRuleOut,
     LowFlowTssRuleOut,
@@ -18,6 +18,7 @@ from app.schemas.monitoring import (
 from app.utils.alert_engine import seed_default_rules
 from app.utils.device_secret import generate_device_secret
 from app.utils.monitoring_config import ensure_site_monitoring_defaults
+from app.utils.sensor_condition import sensor_conditions
 
 router = APIRouter()
 
@@ -210,6 +211,12 @@ async def get_sensor_health(uid: str, db: AsyncSession = Depends(get_db),
         field=h.field, status=h.status, anomaly_type=h.anomaly_type,
         reason=h.reason, last_value=h.last_value, updated_at=h.updated_at,
     ) for h in rows]
+
+@router.get("/{uid}/sensor-condition", response_model=SensorConditionsOut)
+async def get_sensor_condition(uid: str, db: AsyncSession = Depends(get_db),
+                               scope: SiteScope = Depends(get_site_scope)):
+    """The condition of each sensor in words, for the dashboard."""
+    return await sensor_conditions(db, await _get_site(uid, db, scope), datetime.now(timezone.utc))
 
 @router.patch("/{uid}", dependencies=[Depends(require_roles("admin","operator"))])
 async def update_site(uid: str, data: SiteUpdate, db: AsyncSession = Depends(get_db),
