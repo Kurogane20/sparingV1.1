@@ -83,15 +83,6 @@ app.add_middleware(GZipMiddleware, minimum_size=500)
 # Request ID for tracing
 app.add_middleware(RequestIDMiddleware)
 
-# CORS configuration
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 # Rate limiting for ingest endpoints.
 # "/api" covers the live device path (getdata: /api/post-data, /api/get-key);
 # "/ingest" covers the legacy ingest router. Per-IP; legitimate devices post
@@ -108,6 +99,16 @@ app.add_middleware(
     RateLimitMiddleware,
     routes_prefix=["/auth/login"],
     rate_per_min=settings.login_rate_limit_per_min
+)
+
+# CORS configuration. Added last, so it wraps the throttles above: a browser
+# may then read their 429, and its preflights do not use up the login limit.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 # ========================================

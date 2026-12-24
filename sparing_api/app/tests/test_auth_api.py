@@ -127,3 +127,18 @@ async def test_refresh_concurrent_rotation_is_401_not_500(client, db_session, mo
     res = await client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
 
     assert res.status_code == 401
+
+
+@pytest.mark.anyio
+async def test_the_web_app_can_read_that_it_tried_too_often(client):
+    # Without the CORS header the browser hides the answer, and the login page
+    # could only guess at a broken connection.
+    from app.core.config import settings
+    origin = {"Origin": settings.cors_origins[0]}
+    for _ in range(settings.login_rate_limit_per_min):
+        await client.options("/auth/login", headers={**origin, "Access-Control-Request-Method": "POST"})
+        wrong = await client.post("/auth/login", json={"email": "x@example.com", "password": "x"}, headers=origin)
+        assert wrong.status_code == 401   # the preflights above are no attempts
+    refused = await client.post("/auth/login", json={"email": "x@example.com", "password": "x"}, headers=origin)
+    assert refused.status_code == 429
+    assert refused.headers.get("access-control-allow-origin") == origin["Origin"]
