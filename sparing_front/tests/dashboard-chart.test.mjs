@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { createRenderer, createSSRApp, h, nextTick, ssrContextKey } from 'vue';
 import * as VueRuntime from 'vue';
 import { renderToString } from '@vue/server-renderer';
+import { createMemoryHistory, createRouter } from 'vue-router';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import * as dashboardTimeseries from '../resources/js/Utils/dashboardTimeseries.js';
 import * as trendChart from '../resources/js/Utils/trendChart.js';
@@ -154,7 +155,7 @@ const dashboardStubs = {
               events: [],
               event_total: 0,
             }),
-            getSites: emptyList,
+            getSites: async () => globalThis.__dashboardTestSites ?? [],
             getSensorCondition: async (uid) => (globalThis.__dashboardTestCondition ? globalThis.__dashboardTestCondition(uid) : { note: null, sensors: [] }),
             getCompliance: async () => null,
             getCompleteness: async () => null,
@@ -242,8 +243,10 @@ const TWO_SITES = [
 async function renderDashboard({
   snapshot = null, state = 'ready', errorMessage = '', focusEvent = null,
   sites = null, sitesStatus = null, loggerStates = null, latestData = null,
-  kpis = null, inspect = null, field = null, role = 'operator',
+  kpis = null, inspect = null, field = null, role = 'operator', query = {},
 } = {}) {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/dashboard', component: { render: () => null } }] });
+  await router.push({ path: '/dashboard', query });
   const component = {
     ...Dashboard,
     setup(props, context) {
@@ -273,13 +276,13 @@ async function renderDashboard({
       if (dashboardState.timeseriesErrorMessage) dashboardState.timeseriesErrorMessage.value = errorMessage;
       if (focusEvent && dashboardState.focusMonitoringEvent) dashboardState.focusMonitoringEvent(focusEvent);
       for (const [name, value] of Object.entries(kpis ?? {})) dashboardState[name].value = value;
-      inspect?.(dashboardState);
+      inspect?.(dashboardState, router);
 
       return dashboardState;
     },
   };
 
-  const app = createSSRApp(component);
+  const app = createSSRApp(component).use(router);
   app.component('router-link', {
     name: 'RouterLinkStub',
     setup(_props, { slots }) {
@@ -1239,6 +1242,27 @@ test('a slow reply for the previous site never lands on the newly selected one',
     assert.notEqual(state.latestData.value?.tss, 999);
   } finally {
     delete globalThis.__dashboardTestLatest;
+  }
+});
+
+test('a link from another page opens its own site, and the address follows the one picked', async () => {
+  globalThis.__dashboardTestSites = TWO_SITES;
+  try {
+    let state;
+    let router;
+    const open = async (query) => {
+      await renderDashboard({ snapshot: sampleDebitSnapshot(), query, inspect: (s, r) => { state = s; router = r; } });
+      await state.loadSites();
+      return [state.selectedSiteUid.value, state.currentSite.value.name];
+    };
+    assert.deepEqual(await open({}), ['site-1', 'IPAL Utama']);
+    assert.deepEqual(await open({ site: 'gone' }), ['site-1', 'IPAL Utama']);
+    assert.deepEqual(await open({ site: 'site-2' }), ['site-2', 'IPAL Cadangan']);
+    state.selectSite('site-1');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(router.currentRoute.value.query, { site: 'site-1' });
+  } finally {
+    delete globalThis.__dashboardTestSites;
   }
 });
 

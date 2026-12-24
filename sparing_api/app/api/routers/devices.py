@@ -1,12 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_, and_
 from datetime import datetime, timezone, timedelta
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, or_
 from app.core.db import get_db
 from app.api.deps import SiteScope, get_current_user, get_site_scope, require_roles
 from app.models.models import Site, SensorDevice, SensorData, MaintenanceLog, User
-from app.schemas.device import DeviceCreate, DeviceUpdate, DeviceOut, MaintenanceLogCreate, MaintenanceLogOut, DeviceHealthOut
-from app.utils.device_health import compute_health_status
+from app.schemas.device import (
+    DeviceCreate, DeviceDue, DeviceOut, DeviceUpdate, MaintenanceLogCreate, MaintenanceLogOut,
+)
+from app.utils.time import as_utc
 
 router = APIRouter()
 
@@ -19,20 +22,47 @@ async def _get_device(id: int, db: AsyncSession, scope: SiteScope) -> SensorDevi
     return device
 
 
-def _device_data_filter(d: "SensorDevice"):
-    """SQL filter selecting a device's own sensor_data.
+async def _sends_data(device: SensorDevice, db: AsyncSession) -> bool:
+    """True for the logger itself: readings arrive under its id."""
+    found = select(SensorData.id).where(SensorData.device_id == device.id).limit(1)
+    return (await db.execute(found)).first() is not None
 
-    Primary match is the numeric FK (device_id == d.id), which is reliably set on
-    current data. The device_uid (serial_no/name) fallback covers legacy NULL-FK
-    rows. Both MUST stay within the device's own site: device names are not unique
-    across sites, so an unscoped match bleeds the whole fleet's readings into every
-    device's status.
-    """
-    conditions = [SensorData.device_id == d.id]
-    uid = d.serial_no or d.name
-    if uid:
-        conditions.append(SensorData.device_uid == uid)
-    return and_(SensorData.site_id == d.site_id, or_(*conditions))
+
+async def _check_free(db: AsyncSession, site_id: int, own_id: int | None, field: str | None, values: dict) -> None:
+    """One sensor in use per parameter, and no two loggers that go by the same id."""
+    others = select(SensorDevice.id).where(SensorDevice.site_id == site_id, SensorDevice.id != (own_id or 0))
+    if field:
+        if values["is_active"] and (await db.execute(
+                others.where(SensorDevice.field == field, SensorDevice.is_active.is_(True)))).first():
+            raise HTTPException(409, "This sensor is already registered")
+        return
+    ids = {values["name"], values["serial_no"]} - {None}
+    if (await db.execute(others.where(
+            SensorDevice.field.is_(None), or_(SensorDevice.name.in_(ids), SensorDevice.serial_no.in_(ids))))).first():
+        raise HTTPException(409, "This name or serial number is already in use")
+
+
+async def _devices_out(devices: list[SensorDevice], db: AsyncSession) -> list[DeviceOut]:
+    ids = [device.id for device in devices]
+    uids = dict((await db.execute(
+        select(Site.id, Site.uid).where(Site.id.in_({device.site_id for device in devices})))).all())
+    records: dict[int, int] = {}
+    latest: dict[tuple[int, str], tuple] = {}   # oldest first, so the newest of each kind stays
+    for device_id, kind, done, due in (await db.execute(
+            select(MaintenanceLog.device_id, MaintenanceLog.type, MaintenanceLog.performed_at, MaintenanceLog.next_due_at)
+            .where(MaintenanceLog.device_id.in_(ids)).order_by(MaintenanceLog.performed_at, MaintenanceLog.id))).all():
+        records[device_id] = records.get(device_id, 0) + 1
+        latest[device_id, kind] = (done, due)
+    return [DeviceOut(
+        id=d.id, site_id=d.site_id, site_uid=uids[d.site_id], name=d.name, field=d.field, modbus_addr=d.modbus_addr,
+        model=d.model, serial_no=d.serial_no, is_active=d.is_active, sends_data=await _sends_data(d, db),
+        records=records.get(d.id, 0),
+        last_done={kind: done for (device_id, kind), (done, _) in latest.items() if device_id == d.id},
+        # Only the newest record of a kind sets the next date: work that was done cancels the older one.
+        due=sorted((DeviceDue(type=kind, at=due) for (device_id, kind), (_, due) in latest.items()
+                    if device_id == d.id and due is not None), key=lambda item: item.at),
+    ) for d in devices]
+
 
 @router.post("", dependencies=[Depends(require_roles("admin","operator"))])
 async def create_device(data: DeviceCreate, db: AsyncSession = Depends(get_db),
@@ -42,12 +72,15 @@ async def create_device(data: DeviceCreate, db: AsyncSession = Depends(get_db),
     if not site:
         raise HTTPException(400, "Invalid site_uid")
     scope.check(site.id)
-    d = SensorDevice(site_id=site.id, name=data.name, modbus_addr=data.modbus_addr, model=data.model, serial_no=data.serial_no, is_active=data.is_active)
+    values = data.model_dump(exclude={"site_uid"})
+    await _check_free(db, site.id, None, data.field, values)
+    d = SensorDevice(site_id=site.id, **values)
     db.add(d); await db.commit(); await db.refresh(d)
     return {"ok": True, "id": d.id}
 
 @router.get("", response_model=list[DeviceOut])
 async def list_devices(site_uid: str | None = None, db: AsyncSession = Depends(get_db), scope: SiteScope = Depends(get_site_scope)):
+    """What is installed, with the newest record of each kind of work and the next dates."""
     stmt = select(SensorDevice).where(scope.only(SensorDevice.site_id))
     if site_uid:
         res = await db.execute(select(Site).where(Site.uid==site_uid))
@@ -56,178 +89,80 @@ async def list_devices(site_uid: str | None = None, db: AsyncSession = Depends(g
             return []
         stmt = stmt.where(SensorDevice.site_id==site.id)
     res = await db.execute(stmt.order_by(SensorDevice.id.desc()))
-    out = []
-    for d in res.scalars().all():
-        # Match this device's readings by numeric id, OR — for legacy rows with a
-        # NULL device_id — by the string device_uid but ONLY within this device's
-        # own site. Device names/serials are NOT unique across sites (every site's
-        # device is literally "DEVICE-001"), so an unscoped device_uid match makes
-        # every device inherit the whole fleet's newest reading. Mirror this in
-        # /devices/{id}/health.
-        last_seen = (await db.execute(
-            select(func.max(SensorData.ts)).where(_device_data_filter(d))
-        )).scalar_one_or_none()
-        out.append(DeviceOut(
-            id=d.id, site_id=d.site_id, name=d.name, modbus_addr=d.modbus_addr,
-            model=d.model, serial_no=d.serial_no, is_active=d.is_active,
-            last_seen=last_seen, status=compute_health_status(last_seen),
-        ))
-    return out
+    return await _devices_out(list(res.scalars().all()), db)
+
+
+def _log_out(log: MaintenanceLog, device: SensorDevice, performer: str | None) -> MaintenanceLogOut:
+    return MaintenanceLogOut(
+        id=log.id,
+        device_id=log.device_id,
+        device_name=device.name,
+        type=log.type,
+        notes=log.notes,
+        performed_by_user_id=log.performed_by_user_id,
+        performed_by_name=performer,
+        performed_at=log.performed_at,
+        next_due_at=log.next_due_at,
+        field=log.field,
+        before_value=log.before_value,
+        after_value=log.after_value,
+        offset=log.offset,
+        created_at=log.created_at,
+    )
+
+
+# Before /{id}: "maintenance" is not a device id.
+@router.get("/maintenance", response_model=list[MaintenanceLogOut])
+async def list_maintenance_logs(site_uid: str, db: AsyncSession = Depends(get_db),
+                                scope: SiteScope = Depends(get_site_scope)):
+    """All maintenance done at a site, the newest first."""
+    site = (await db.execute(select(Site).where(Site.uid == site_uid))).scalar_one_or_none()
+    if not site:
+        raise HTTPException(404, "Site not found")
+    scope.check(site.id)
+    rows = await db.execute(
+        select(MaintenanceLog, SensorDevice, User.name)
+        .join(SensorDevice, SensorDevice.id == MaintenanceLog.device_id)
+        .outerjoin(User, User.id == MaintenanceLog.performed_by_user_id)
+        .where(SensorDevice.site_id == site.id)
+        .order_by(MaintenanceLog.performed_at.desc(), MaintenanceLog.id.desc())
+    )
+    return [_log_out(*row) for row in rows.all()]
+
 
 @router.get("/{id}", response_model=DeviceOut)
 async def get_device(id: int, db: AsyncSession = Depends(get_db), scope: SiteScope = Depends(get_site_scope)):
-    d = await _get_device(id, db, scope)
-    return DeviceOut(id=d.id, site_id=d.site_id, name=d.name, modbus_addr=d.modbus_addr, model=d.model, serial_no=d.serial_no, is_active=d.is_active)
+    return (await _devices_out([await _get_device(id, db, scope)], db))[0]
 
 @router.patch("/{id}", dependencies=[Depends(require_roles("admin","operator"))])
 async def update_device(id: int, data: DeviceUpdate, db: AsyncSession = Depends(get_db),
                         scope: SiteScope = Depends(get_site_scope)):
     d = await _get_device(id, db, scope)
-    for k,v in data.model_dump(exclude_unset=True).items():
+    changes = data.model_dump(exclude_unset=True)
+    values = {key: changes.get(key, getattr(d, key)) for key in ("name", "serial_no", "is_active")}
+    # Its readings are matched by this id: with another one the next send would start a second logger.
+    if (values["serial_no"] or values["name"]) != (d.serial_no or d.name) and await _sends_data(d, db):
+        raise HTTPException(409, "The logger sends its data under this id")
+    await _check_free(db, d.site_id, d.id, d.field, values)
+    for k,v in changes.items():
         setattr(d, k, v)
     await db.commit()
     return {"ok": True}
 
 @router.delete("/{id}", dependencies=[Depends(require_roles("admin"))])
 async def delete_device(id: int, db: AsyncSession = Depends(get_db)):
-    """Soft delete: set is_active to False instead of deleting from database"""
+    """Only an entry made by mistake. One with readings or records can be made inactive instead."""
     res = await db.execute(select(SensorDevice).where(SensorDevice.id==id))
     d = res.scalar_one_or_none()
     if not d:
         raise HTTPException(404, "Not found")
-    # Soft delete to preserve data integrity
-    d.is_active = False
+    if await _sends_data(d, db):
+        raise HTTPException(409, "Device has readings")
+    if (await db.execute(select(MaintenanceLog.id).where(MaintenanceLog.device_id == d.id).limit(1))).first():
+        raise HTTPException(409, "Device has maintenance records")
+    await db.delete(d)
     await db.commit()
-    return {"ok": True, "message": "Device deactivated"}
-
-
-@router.get("/{id}/health", response_model=DeviceHealthOut)
-async def get_device_health(
-    id: int,
-    db: AsyncSession = Depends(get_db),
-    _user=Depends(get_current_user),
-    scope: SiteScope = Depends(get_site_scope),
-):
-    d = await _get_device(id, db, scope)
-
-    now = datetime.now(timezone.utc)
-    cutoff_24h = now - timedelta(hours=24)
-    cutoff_7d = now - timedelta(days=7)
-
-    # Same site-scoped filter as list_devices (device names aren't unique across
-    # sites, so the device_uid fallback must be constrained to this device's site).
-    device_filter = _device_data_filter(d)
-
-    last_seen: datetime | None = (await db.execute(
-        select(func.max(SensorData.ts)).where(device_filter)
-    )).scalar_one_or_none()
-
-    count_24h = (await db.execute(
-        select(func.count(SensorData.id)).where(
-            device_filter, SensorData.ts >= cutoff_24h
-        )
-    )).scalar_one() or 0
-
-    count_7d = (await db.execute(
-        select(func.count(SensorData.id)).where(
-            device_filter, SensorData.ts >= cutoff_7d
-        )
-    )).scalar_one() or 0
-
-    last_calibration_at: datetime | None = (await db.execute(
-        select(MaintenanceLog.performed_at)
-        .where(MaintenanceLog.device_id == id, MaintenanceLog.type == "calibration")
-        .order_by(MaintenanceLog.performed_at.desc())
-        .limit(1)
-    )).scalar_one_or_none()
-
-    next_calibration_at: datetime | None = (await db.execute(
-        select(MaintenanceLog.next_due_at)
-        .where(
-            MaintenanceLog.device_id == id,
-            MaintenanceLog.type == "calibration",
-            MaintenanceLog.next_due_at.isnot(None),
-        )
-        .order_by(MaintenanceLog.performed_at.desc())
-        .limit(1)
-    )).scalar_one_or_none()
-
-    # #14: the nearest upcoming maintenance due date across ALL maintenance types,
-    # and whether it (or the calibration) is overdue. A due date in the past with
-    # no later maintenance means the work hasn't been done yet.
-    next_maintenance_due_at: datetime | None = (await db.execute(
-        select(func.min(MaintenanceLog.next_due_at))
-        .where(
-            MaintenanceLog.device_id == id,
-            MaintenanceLog.next_due_at.isnot(None),
-            MaintenanceLog.next_due_at >= now,
-        )
-    )).scalar_one_or_none()
-    # If nothing is upcoming, fall back to the latest past due date (so overdue is visible).
-    if next_maintenance_due_at is None:
-        next_maintenance_due_at = (await db.execute(
-            select(func.max(MaintenanceLog.next_due_at))
-            .where(MaintenanceLog.device_id == id, MaintenanceLog.next_due_at.isnot(None))
-        )).scalar_one_or_none()
-
-    def _aware(dt):
-        return None if dt is None else (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc))
-
-    nm = _aware(next_maintenance_due_at)
-    nc = _aware(next_calibration_at)
-    days_until_due = (nm - now).days if nm is not None else None
-    maintenance_overdue = nm is not None and nm < now
-    calibration_overdue = nc is not None and nc < now
-
-    return DeviceHealthOut(
-        device_id=id,
-        last_seen=last_seen,
-        status=compute_health_status(last_seen),
-        data_count_24h=count_24h,
-        data_count_7d=count_7d,
-        last_calibration_at=last_calibration_at,
-        next_calibration_at=next_calibration_at,
-        next_maintenance_due_at=next_maintenance_due_at,
-        days_until_due=days_until_due,
-        maintenance_overdue=maintenance_overdue,
-        calibration_overdue=calibration_overdue,
-    )
-
-
-@router.get("/{id}/maintenance", response_model=list[MaintenanceLogOut])
-async def list_maintenance_logs(
-    id: int,
-    db: AsyncSession = Depends(get_db),
-    _user=Depends(get_current_user),
-    scope: SiteScope = Depends(get_site_scope),
-):
-    await _get_device(id, db, scope)
-
-    result = await db.execute(
-        select(MaintenanceLog, User.name.label("performer_name"))
-        .outerjoin(User, User.id == MaintenanceLog.performed_by_user_id)
-        .where(MaintenanceLog.device_id == id)
-        .order_by(MaintenanceLog.performed_at.desc())
-    )
-    rows = result.all()
-    return [
-        MaintenanceLogOut(
-            id=log.id,
-            device_id=log.device_id,
-            type=log.type,
-            notes=log.notes,
-            performed_by_user_id=log.performed_by_user_id,
-            performed_by_name=performer_name,
-            performed_at=log.performed_at,
-            next_due_at=log.next_due_at,
-            field=log.field,
-            before_value=log.before_value,
-            after_value=log.after_value,
-            offset=log.offset,
-            created_at=log.created_at,
-        )
-        for log, performer_name in rows
-    ]
+    return {"ok": True}
 
 
 @router.post("/{id}/maintenance", response_model=MaintenanceLogOut,
@@ -239,7 +174,13 @@ async def add_maintenance_log(
     user=Depends(get_current_user),
     scope: SiteScope = Depends(get_site_scope),
 ):
-    await _get_device(id, db, scope)
+    device = await _get_device(id, db, scope)
+    now = datetime.now(timezone.utc)
+    done, due = as_utc(data.performed_at), as_utc(data.next_due_at)
+    if done > now + timedelta(days=1):   # a day of room for clocks and time zones
+        raise HTTPException(422, "Maintenance is recorded after it was done")
+    if due is not None and due <= done:
+        raise HTTPException(422, "The next date must be after this one")
 
     # Derive the offset from before/after when the caller didn't supply one.
     offset = data.offset
@@ -251,34 +192,18 @@ async def add_maintenance_log(
         type=data.type,
         notes=data.notes,
         performed_by_user_id=user.id,
-        performed_at=data.performed_at,
-        next_due_at=data.next_due_at,
-        field=data.field,
+        performed_at=done,
+        next_due_at=due,
+        field=device.field or data.field,
         before_value=data.before_value,
         after_value=data.after_value,
         offset=offset,
-        created_at=datetime.now(timezone.utc),
+        created_at=now,
     )
     db.add(log)
     await db.commit()
     await db.refresh(log)
-
-    performer = (await db.execute(select(User).where(User.id == user.id))).scalar_one_or_none()
-    return MaintenanceLogOut(
-        id=log.id,
-        device_id=log.device_id,
-        type=log.type,
-        notes=log.notes,
-        performed_by_user_id=log.performed_by_user_id,
-        performed_by_name=performer.name if performer else None,
-        performed_at=log.performed_at,
-        next_due_at=log.next_due_at,
-        field=log.field,
-        before_value=log.before_value,
-        after_value=log.after_value,
-        offset=log.offset,
-        created_at=log.created_at,
-    )
+    return _log_out(log, device, user.name)
 
 
 @router.delete("/{id}/maintenance/{log_id}",

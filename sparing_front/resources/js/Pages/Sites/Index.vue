@@ -82,8 +82,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/PageHeader.vue';
 import SidePanel from '@/Components/SidePanel.vue';
@@ -94,6 +93,7 @@ import SitePanel from '@/Components/Sites/SitePanel.vue';
 import { useApi } from '@/Composables/useApi';
 import { useAuth } from '@/Composables/useAuth';
 import { useConfirm } from '@/Composables/useConfirm';
+import { useSitePanel } from '@/Composables/useSitePanel';
 import { useToast } from '@/Composables/useToast';
 import { hasPoint, rowDomId, sortSites } from '@/Utils/sites.js';
 import logger from '@/Utils/logger';
@@ -102,10 +102,8 @@ import logger from '@/Utils/logger';
 // the chosen one. The open site and tab live in the URL (?site=&tab=).
 const { getSites, createSite, updateSite, deleteSite } = useApi();
 const { isAdmin, isOperator, filterSitesByUser } = useAuth();
-const { confirm, state: question } = useConfirm();
+const { confirm } = useConfirm();
 const toast = useToast();
-const route = useRoute();
-const router = useRouter();
 
 const sites = ref([]);
 const loaded = ref(false);
@@ -113,20 +111,23 @@ const loading = ref(false);
 const loadError = ref(false);
 const adding = ref(false);
 const editing = ref(false);
-const dirty = ref(false);     // the open form holds something not saved yet
 const saving = ref(false);
 const saveError = ref('');
 const nowTick = ref(Date.now());
-const panel = ref(null);
 let timer = null;
 
-const query = (key) => (typeof route.query[key] === 'string' ? route.query[key] : '');
-const selected = computed(() => sites.value.find((site) => site.uid === query('site')) ?? null);
 const tabs = computed(() => [
   { key: 'ringkasan', label: 'Ringkasan' }, { key: 'baku-mutu', label: 'Baku mutu' },
   ...(isAdmin.value ? [{ key: 'kunci', label: 'Kunci logger' }] : []),
 ]);
-const tab = computed(() => (tabs.value.some((item) => item.key === query('tab')) ? query('tab') : 'ringkasan'));
+function endForms() {
+  adding.value = false;
+  editing.value = false;
+  saveError.value = '';
+}
+const { panel, dirty, selected, tab, leave, mayLeave, show, select, setTab, close } = useSitePanel({
+  sites, tabs, endForms, extra: () => (adding.value ? 'new' : ''), rowId: rowDomId,
+});
 const unplaced = computed(() => sites.value.filter((site) => !hasPoint(site)));
 const countText = computed(() => {
   const off = sites.value.filter((site) => !site.is_active).length;
@@ -152,34 +153,6 @@ async function loadSites() {
 
 // ── The panel ───────────────────────────────────────────────────────
 
-/** False when someone wants to keep typing. */
-async function mayLeave() {
-  if (dirty.value && !await confirm('Perubahan belum disimpan. Tutup tanpa menyimpan?')) return false;
-  endForms();
-  return true;
-}
-function endForms() {
-  dirty.value = false;
-  adding.value = false;
-  editing.value = false;
-  saveError.value = '';
-}
-const show = (uid, name) => router.replace({
-  query: { ...(uid ? { site: uid } : {}), ...(uid && name && name !== 'ringkasan' ? { tab: name } : {}) },
-});
-
-async function select(uid) {
-  if ((uid !== selected.value?.uid || adding.value) && await mayLeave()) await show(uid, tab.value);
-}
-async function setTab(name) {
-  if (name !== tab.value && await mayLeave()) await show(selected.value.uid, name);
-}
-async function close() {
-  const uid = selected.value?.uid;
-  if (!await mayLeave()) return;
-  await show('');
-  nextTick(() => uid && document.getElementById(rowDomId(uid))?.focus());
-}
 async function add() {
   if (adding.value || !await mayLeave()) return;
   await show('');
@@ -206,7 +179,7 @@ async function save(payload) {
     else if (Object.keys(payload).length) await updateSite(uid, payload);
     toast.success(adding.value ? 'Lokasi ditambahkan.' : 'Perubahan disimpan.');
     await loadSites();
-    endForms();
+    leave();
     await show(uid);
   } catch (e) {
     logger.error('Failed to save the site:', e);
@@ -230,22 +203,9 @@ async function remove() {
   }
 }
 
-const onKey = (event) => {
-  // With the confirm dialog open, Esc is not meant for the panel behind it.
-  if (event.key === 'Escape' && !question.value.visible && (selected.value || adding.value)) close();
-};
-watch(() => (adding.value ? 'new' : selected.value?.uid), (open, before) => {
-  if (open && open !== before) nextTick(() => panel.value?.focusHeading());
-});
-
-onBeforeRouteLeave(mayLeave);
 onMounted(() => {
   loadSites();
   timer = setInterval(loadSites, 60000);
-  window.addEventListener('keydown', onKey);
 });
-onUnmounted(() => {
-  clearInterval(timer);
-  window.removeEventListener('keydown', onKey);
-});
+onUnmounted(() => clearInterval(timer));
 </script>

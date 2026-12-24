@@ -9,6 +9,7 @@ import { getSensorUnit, parseUTC } from '@/Utils/helpers';
 const props = defineProps({
   condition: { type: Object, default: null }, // /sites/{uid}/sensor-condition; null = not loaded yet
   failed: { type: Boolean, default: false },
+  siteUid: { type: String, default: '' },
   timezone: { type: String, default: 'Asia/Jakarta' },
   now: { type: Number, default: () => Date.now() },
 });
@@ -36,7 +37,7 @@ const absent = computed(() => sensors.value.filter((sensor) => sensor.state === 
   <div class="min-w-0 rounded-xl border border-[#DCE6E6] bg-white px-4 py-3.5">
     <div class="mb-1 flex flex-wrap items-baseline justify-between gap-x-4">
       <h4 class="text-[12.5px] font-normal text-muted">Kondisi sensor</h4>
-      <router-link to="/devices" class="whitespace-nowrap text-[13px] font-semibold text-primary hover:underline">Buka halaman perangkat →</router-link>
+      <router-link :to="{ path: '/devices', query: siteUid ? { site: siteUid } : {} }" class="whitespace-nowrap text-[13px] font-semibold text-primary hover:underline">Buka halaman perangkat →</router-link>
     </div>
     <p v-if="!condition" class="py-1 text-[13px] text-muted" role="status">{{ failed ? 'Kondisi sensor belum bisa dimuat. Muat ulang untuk mencoba lagi.' : 'Memuat kondisi sensor…' }}</p>
     <p v-else-if="!sensors.length" class="py-1 text-[13px] text-muted">Belum ada bacaan dari lokasi ini.</p>

@@ -16,6 +16,7 @@ const props = defineProps({
   receivedToday: { type: Number, default: null },
   sensorCondition: { type: Object, default: null }, // /sites/{uid}/sensor-condition
   sensorConditionFailed: { type: Boolean, default: false },
+  siteUid: { type: String, default: '' },
   timezone: { type: String, default: 'Asia/Jakarta' },
   // "Now" (ms): a heartbeat from an earlier day keeps its date.
   now: { type: Number, default: () => Date.now() },
@@ -90,6 +91,7 @@ const count = (value) => (typeof value === 'number' ? value : '—');
         class="md:col-span-2 xl:col-span-1"
         :condition="sensorCondition"
         :failed="sensorConditionFailed"
+        :site-uid="siteUid"
         :timezone="timezone"
         :now="now"
       />
