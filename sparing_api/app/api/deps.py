@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Mapping
 
 from app.core.db import get_db
-from app.core.security import decode_jwt
+from app.core.security import decode_jwt, is_current
 from app.models.models import User, ViewerSite, Site, AuthTokenBlacklist
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -37,6 +37,8 @@ async def get_current_user(
     user = res.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    if not is_current(payload, user.password_hash):
+        raise HTTPException(status_code=401, detail="Password changed")
 
     # The account's role, not the token's: a demoted admin loses the rights at once.
     user._role = user.role

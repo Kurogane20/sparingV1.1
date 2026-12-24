@@ -179,6 +179,9 @@ async def test_an_assignment_counts_at_once_and_operators_can_have_one(client, d
     _, admin = await _login(client, db_session, "admin")
     user_id, headers = await _login(client, db_session, "operator")
 
+    async def assign(*uids):
+        assert (await client.patch(f"/admin/users/{user_id}", json={"site_uids": uids}, headers=admin)).status_code == 200
+
     async def sites():
         listed = [row["uid"] for row in (await client.get("/sites", headers=headers)).json()]
         me = (await client.get("/auth/me", headers=headers)).json()["site_uids"]
@@ -186,14 +189,10 @@ async def test_an_assignment_counts_at_once_and_operators_can_have_one(client, d
         return listed
 
     assert await sites() == []
-    change = {"user_id": user_id, "site_uid": "B"}
-    assert (await client.post("/admin/viewer-sites", json=change, headers=admin)).status_code == 200
+    await assign("B")
     assert await sites() == ["B"]
-    assert (await client.request("DELETE", "/admin/viewer-sites", json=change, headers=admin)).status_code == 200
+    await assign()
     assert await sites() == []
-    # Admins see everything already; an assignment would only suggest otherwise.
-    admin_id = await db_session.scalar(select(User.id).where(User.role == "admin"))
-    assert (await client.post("/admin/viewer-sites", json={**change, "user_id": admin_id}, headers=admin)).status_code == 400
 
 
 @pytest.mark.anyio

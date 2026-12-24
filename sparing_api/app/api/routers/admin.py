@@ -1,124 +1,110 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from app.core.db import get_db
+from app.core.security import hash_password
 from app.api.deps import get_current_user, require_roles
 from app.models.models import User, Site, ViewerSite
+from app.schemas.auth import UserCreate, UserUpdate
 
 router = APIRouter()
 
-# These accounts see only the sites in viewer_sites; an admin sees every site.
-ASSIGNABLE_ROLES = ("operator", "viewer")
+# An admin may not do these to the own account: another admin has to, so one always stays.
+# The own password is changed with the old one (POST /auth/change-password).
+NOT_ON_SELF = {"role", "is_active", "password"}
 
-@router.post("/viewer-sites", dependencies=[Depends(require_roles("admin"))])
-async def assign_viewer(payload: dict, db: AsyncSession = Depends(get_db)):
-    # payload: user_id (viewer/operator), site_uid
-    user_id = int(payload["user_id"])
-    site_uid = payload["site_uid"]
-    u = (await db.execute(select(User).where(User.id==user_id))).scalar_one_or_none()
-    if not u or u.role not in ASSIGNABLE_ROLES:
-        raise HTTPException(400, "Lokasi hanya bisa diberikan ke akun operator dan viewer")
-    s = (await db.execute(select(Site).where(Site.uid==site_uid))).scalar_one_or_none()
-    if not s:
-        raise HTTPException(400, "Invalid site_uid")
-    exists = (await db.execute(select(ViewerSite).where(ViewerSite.user_id==u.id, ViewerSite.site_id==s.id))).scalar_one_or_none()
-    if exists:
-        return {"ok": True}
-    db.add(ViewerSite(user_id=u.id, site_id=s.id)); await db.commit()
-    return {"ok": True}
 
-@router.delete("/viewer-sites", dependencies=[Depends(require_roles("admin"))])
-async def unassign_viewer(payload: dict, db: AsyncSession = Depends(get_db)):
-    # payload: user_id (viewer/operator), site_uid
-    user_id = int(payload["user_id"])
-    site_uid = payload["site_uid"]
-    u = (await db.execute(select(User).where(User.id==user_id))).scalar_one_or_none()
-    if not u or u.role not in ASSIGNABLE_ROLES:
-        raise HTTPException(400, "Lokasi hanya bisa diberikan ke akun operator dan viewer")
-    s = (await db.execute(select(Site).where(Site.uid==site_uid))).scalar_one_or_none()
-    if not s:
-        raise HTTPException(400, "Invalid site_uid")
-    vs = (await db.execute(select(ViewerSite).where(ViewerSite.user_id==u.id, ViewerSite.site_id==s.id))).scalar_one_or_none()
-    if not vs:
-        return {"ok": True}
-    await db.delete(vs); await db.commit()
-    return {"ok": True}
+async def _get_user(user_id: int, db: AsyncSession) -> User:
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if not user:
+        raise HTTPException(404, "User not found")
+    return user
 
+
+async def _site_ids(role: str, site_uids: list[str], db: AsyncSession) -> list[int]:
+    """An admin sees every site already; an assignment would only suggest otherwise."""
+    wanted = set() if role == "admin" else set(site_uids)
+    ids = list((await db.execute(select(Site.id).where(Site.uid.in_(wanted)))).scalars().all())
+    if len(ids) != len(wanted):
+        raise HTTPException(400, "Unknown site")
+    return ids
+
+
+async def _set_sites(user: User, site_ids: list[int], db: AsyncSession) -> None:
+    await db.execute(delete(ViewerSite).where(ViewerSite.user_id == user.id))
+    db.add_all([ViewerSite(user_id=user.id, site_id=site_id) for site_id in site_ids])
+
+
+async def _flush(db: AsyncSession) -> None:
+    try:
+        await db.flush()
+    except IntegrityError:   # the only unique column of an account
+        await db.rollback()
+        raise HTTPException(409, "Email already in use")
+
+
+# The web app reads GET /auth/me instead. Kept for a login page that was open before that release.
 @router.get("/viewer-sites", dependencies=[Depends(require_roles("viewer", "operator", "admin"))])
 async def list_viewer_sites(current_user = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    # Join ke Site agar bisa mengembalikan uid (string) — frontend memakai site_uid, bukan id numerik
     stmt = select(ViewerSite.user_id, ViewerSite.site_id, Site.uid).join(Site, ViewerSite.site_id == Site.id)
-    # Jika viewer/operator, filter by user_id mereka
-    if current_user.role in ASSIGNABLE_ROLES:
+    if current_user.role != "admin":
         stmt = stmt.where(ViewerSite.user_id == current_user.id)
-    result = await db.execute(stmt)
-    rows = result.all()
+    rows = (await db.execute(stmt)).all()
     return {"viewer_sites": [{"user_id": r.user_id, "site_id": r.site_id, "site_uid": r.uid} for r in rows]}
 
 
-@router.get("/viewers", dependencies=[Depends(require_roles("admin"))])
-async def list_viewers(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(User).where(User.role=="viewer"))
-    viewers = result.scalars().all()
-    return {"viewers": [{"id": v.id,  "email": v.email} for v in viewers]}
-
 @router.get("/users", dependencies=[Depends(require_roles("admin"))])
 async def list_users(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(User))
-    users = result.scalars().all()
-    return {"users": [{"id": u.id, "name": u.name, "email": u.email, "role": u.role, "created_at": u.created_at} for u in users]}
+    """Every account with the sites assigned to it (none for an admin, who sees them all)."""
+    sites: dict[int, list[str]] = {}
+    for user_id, uid in (await db.execute(
+            select(ViewerSite.user_id, Site.uid).join(Site, ViewerSite.site_id == Site.id).order_by(Site.uid))).all():
+        sites.setdefault(user_id, []).append(uid)
+    users = (await db.execute(select(User).order_by(User.id))).scalars().all()
+    return {"users": [{
+        "id": u.id, "name": u.name, "email": u.email, "role": u.role, "is_active": u.is_active,
+        "created_at": u.created_at, "site_uids": [] if u.role == "admin" else sites.get(u.id, []),
+    } for u in users]}
+
 
 @router.post("/users", dependencies=[Depends(require_roles("admin"))])
-async def create_user(payload: dict, db: AsyncSession = Depends(get_db)):
-    # payload: name, email, password, role
-    from app.core.security import hash_password
-    name = payload.get("name", "")
-    email = payload["email"]
-    password = payload["password"]
-    role = payload.get("role", "viewer")
-    if role not in ["admin", "operator", "viewer"]:
-        raise HTTPException(400, "Invalid role")
-    existing_user = (await db.execute(select(User).where(User.email==email))).scalar_one_or_none()
-    if existing_user:
-        raise HTTPException(400, "Email already exists")
-    hashed_password = hash_password(password)
-    new_user = User(name=name, email=email, password_hash=hashed_password, role=role)
-    db.add(new_user)
+async def create_user(data: UserCreate, db: AsyncSession = Depends(get_db)):
+    site_ids = await _site_ids(data.role, data.site_uids, db)
+    user = User(name=data.name, email=data.email, role=data.role, password_hash=hash_password(data.password))
+    db.add(user)
+    await _flush(db)
+    await _set_sites(user, site_ids, db)
     await db.commit()
-    await db.refresh(new_user)
-    return {"id": new_user.id, "name": new_user.name, "email": new_user.email, "role": new_user.role}
+    return {"ok": True, "id": user.id}
 
-@router.patch("/users/{user_id}", dependencies=[Depends(require_roles("admin"))])
-async def update_user(user_id: int, payload: dict, db: AsyncSession = Depends(get_db)):
-    # payload: name (optional), email (optional), password (optional), role (optional)
-    from app.core.security import hash_password
-    u = (await db.execute(select(User).where(User.id==user_id))).scalar_one_or_none()
-    if not u:
-        raise HTTPException(404, "User not found")
-    if "name" in payload:
-        u.name = payload["name"]
-    if "email" in payload:
-        u.email = payload["email"]
-    if "password" in payload:
-        u.password_hash = hash_password(payload["password"])
-    if "role" in payload:
-        role = payload["role"]
-        if role not in ["admin", "operator", "viewer"]:
-            raise HTTPException(400, "Invalid role")
-        u.role = role
-    db.add(u)
-    await db.commit()
-    await db.refresh(u)
-    return {"id": u.id, "name": u.name, "email": u.email, "role": u.role}
 
-@router.delete("/users/{user_id}", dependencies=[Depends(require_roles("admin"))])
-async def delete_user(user_id: int, db: AsyncSession = Depends(get_db)):
-    u = (await db.execute(select(User).where(User.id==user_id))).scalar_one_or_none()
-    if not u:
-        raise HTTPException(404, "User not found")
-    await db.delete(u)
+@router.patch("/users/{user_id}")
+async def update_user(user_id: int, data: UserUpdate, db: AsyncSession = Depends(get_db),
+                      me: User = Depends(require_roles("admin"))):
+    user = await _get_user(user_id, db)
+    changes = data.model_dump(exclude_unset=True)
+    if user.id == me.id and NOT_ON_SELF & changes.keys():
+        raise HTTPException(400, "Not on your own account")
+    role, site_uids = changes.get("role", user.role), changes.pop("site_uids", None)
+    site_ids = None if site_uids is None and role != "admin" else await _site_ids(role, site_uids or [], db)
+    if "password" in changes:
+        user.password_hash = hash_password(changes.pop("password"))
+    for key, value in changes.items():
+        setattr(user, key, value)
+    await _flush(db)
+    if site_ids is not None:
+        await _set_sites(user, site_ids, db)
     await db.commit()
     return {"ok": True}
-    
 
 
+@router.delete("/users/{user_id}")
+async def delete_user(user_id: int, db: AsyncSession = Depends(get_db), me: User = Depends(require_roles("admin"))):
+    """What the account handled stays, without its name. One that is only not used any more can be made inactive."""
+    user = await _get_user(user_id, db)
+    if user.id == me.id:
+        raise HTTPException(400, "Not on your own account")
+    await db.delete(user)
+    await db.commit()
+    return {"ok": True}
