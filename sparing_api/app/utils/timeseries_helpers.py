@@ -8,6 +8,7 @@ sample definition so chart points cannot disagree with summary statistics.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from types import MappingProxyType
@@ -328,19 +329,29 @@ def aggregate_field_points(
     rows: Iterable[object], field: str, date_from: datetime, date_to: datetime,
     resolution_seconds: int,
     sensor_error_timestamps: set[datetime] | None = None,
+    cadence_seconds: int = 0,
 ) -> list[BucketPoint]:
+    """One point per slot of the period. With a cadence, a slot that is empty only
+    because the logger's rounds drift against the clock is left out: the readings on
+    either side of it are neighbours, so it is not a hole in the line."""
     start, end = as_utc(date_from), as_utc(date_to)
     if resolution_seconds <= 0 or end <= start:
         return []
     slots = math.ceil((end - start).total_seconds() / resolution_seconds)
     grouped: list[list[float]] = [[] for _ in range(slots)]
-    for ts, value in _range_rows(rows, field, start, end, sensor_error_timestamps):
+    accepted = sorted(_range_rows(rows, field, start, end, sensor_error_timestamps))
+    times = [ts for ts, _ in accepted]
+    for ts, value in accepted:
         index = int((ts - start).total_seconds() // resolution_seconds)
         if 0 <= index < slots:
             grouped[index].append(value)
     points = []
     for index, values in enumerate(grouped):
         bucket_ts = start + timedelta(seconds=index * resolution_seconds)
+        after = bisect_left(times, bucket_ts)
+        if (cadence_seconds > 0 and not values and 0 < after < len(times)
+                and missing_between(times[after - 1], times[after], cadence_seconds) == 0):
+            continue
         points.append(BucketPoint(
             ts=bucket_ts,
             avg=sum(values) / len(values) if values else None,

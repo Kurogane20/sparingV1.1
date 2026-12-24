@@ -1388,6 +1388,7 @@ async def build_timeseries_response(
                     window.date_to,
                     resolution_seconds,
                     sensor_error_timestamps=sensor_errors[field],
+                    cadence_seconds=cadence_seconds,
                 )
             ]
         series[field] = TimeseriesSeries(
