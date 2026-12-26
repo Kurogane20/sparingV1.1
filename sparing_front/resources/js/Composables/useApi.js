@@ -196,6 +196,7 @@ export function useApi() {
   const getLoggerDiagnosis = () => request('GET', '/logger/diagnosis');
   const getLoggerIncidents = (params = {}) => request('GET', '/logger/incidents', null, { params });
   const getLoggerRejections = () => request('GET', '/logger/rejections');
+  const getKlhkDeliveries = (params = {}) => request('GET', '/logger/klhk', null, { params });
 
   return {
     loading,
@@ -267,5 +268,6 @@ export function useApi() {
     getLoggerDiagnosis,
     getLoggerIncidents,
     getLoggerRejections,
+    getKlhkDeliveries,
   };
 }

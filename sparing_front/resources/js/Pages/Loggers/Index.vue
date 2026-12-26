@@ -58,12 +58,15 @@
         :events="selectedEvents.list"
         :events-status="selectedEvents.status"
         :events-has-more="selectedEvents.more"
+        :klhk="selectedKlhk"
         :now="nowTick"
         @close="close"
         @update:tab="setTab"
         @more-events="loadEvents(selectedRow.site_uid, true)"
         @retry-events="loadEvents(selectedRow.site_uid)"
         @retry-history="refresh"
+        @retry-klhk="loadKlhk(selectedRow.site_uid)"
+        @download-klhk="downloadKlhk"
       />
     </div>
     <p v-else-if="!loadError" class="rounded-xl border border-[#DCE6E6] bg-white px-4 py-6 text-[13px] text-muted">
@@ -85,18 +88,20 @@ import UnknownLoggers from '@/Components/Loggers/UnknownLoggers.vue';
 import { useApi } from '@/Composables/useApi';
 import { useAuth } from '@/Composables/useAuth';
 import { STATE_META, groupRows, panelTabs, rowDomId, summaryText } from '@/Utils/loggerDiagnosis.js';
+import { KLHK_DAYS } from '@/Utils/klhk.js';
 import logger from '@/Utils/logger';
 
 // The Logger page: a grouped list and, for the chosen logger, a panel with
 // tabs. The open logger and tab live in the URL
 // (?logger=<site_uid>&tab=<tab>) so a link opens the same view.
-const { getLoggerDiagnosis, getLoggerIncidents, getLoggerRejections, getLoggerEvents } = useApi();
+const { getLoggerDiagnosis, getLoggerIncidents, getLoggerRejections, getLoggerEvents, getKlhkDeliveries } = useApi();
 const { isAdmin } = useAuth();
 const route = useRoute();
 const router = useRouter();
 
 const EVENTS_PER_PAGE = 100;
 const NO_EVENTS = { list: [], page: 0, more: false, status: 'idle' };
+const NO_KLHK = { history: null, status: 'idle', saving: '' };
 
 const rows = ref([]);
 const incidents = ref([]);
@@ -105,6 +110,7 @@ const loading = ref(false);
 const loadError = ref(false);
 const historyFailed = ref(false);
 const eventsBySite = ref({}); // site_uid -> { list, page, more, status }
+const klhkBySite = ref({});   // site_uid -> { history, status, saving }
 const nowTick = ref(Date.now());
 const panel = ref(null);
 let timer = null;
@@ -125,6 +131,7 @@ const activeTab = computed(() => {
   return selectedRow.value && panelTabs(selectedRow.value).some((t) => t.key === want) ? want : 'ringkasan';
 });
 const selectedEvents = computed(() => (selectedUid.value && eventsBySite.value[selectedUid.value]) || NO_EVENTS);
+const selectedKlhk = computed(() => (selectedUid.value && klhkBySite.value[selectedUid.value]) || NO_KLHK);
 
 function setQuery(uid, tab) {
   const query = { ...route.query };
@@ -182,6 +189,8 @@ async function refresh() {
     logger.error('Failed to load logger incidents:', history.reason);
   }
   loading.value = false;
+  // An hour's package can arrive while the tab is open.
+  if (selectedRow.value && activeTab.value === 'klhk') loadKlhk(selectedRow.value.site_uid);
   if (isAdmin.value && seq === refreshSeq) {
     try {
       const list = await getLoggerRejections();
@@ -218,6 +227,37 @@ async function loadEvents(uid, more = false) {
   }
 }
 
+// KLHK tab: what is on screen stays until the new answer is there.
+const patchKlhk = (uid, change) => {
+  klhkBySite.value = { ...klhkBySite.value, [uid]: { ...NO_KLHK, ...klhkBySite.value[uid], ...change } };
+};
+
+async function loadKlhk(uid) {
+  if (klhkBySite.value[uid]?.status === 'loading') return;
+  patchKlhk(uid, { status: 'loading' });
+  try {
+    patchKlhk(uid, { history: await getKlhkDeliveries({ site_uid: uid, days: KLHK_DAYS }), status: 'ready' });
+  } catch (e) {
+    logger.error('Failed to load the KLHK deliveries:', e);
+    patchKlhk(uid, { status: 'error' });
+  }
+}
+
+async function downloadKlhk() {
+  const { site_uid: uid, timezone } = selectedRow.value;
+  patchKlhk(uid, { saving: 'busy' });
+  try {
+    const [{ downloadPackages }, { items }] = await Promise.all([
+      import('@/Utils/klhkExport.js'), getKlhkDeliveries({ site_uid: uid, days: 90 }),
+    ]);
+    downloadPackages({ items, site: uid, timeZone: timezone || 'Asia/Jakarta' });
+    patchKlhk(uid, { saving: '' });
+  } catch (e) {
+    logger.error('Failed to export the KLHK deliveries:', e);
+    patchKlhk(uid, { saving: 'error' });
+  }
+}
+
 // The button also renews the logs already read; the 60 s timer leaves them alone.
 function reload() {
   eventsBySite.value = {};
@@ -227,6 +267,10 @@ function reload() {
 
 watch([selectedRow, activeTab], ([row, tab]) => {
   if (row && tab === 'log') loadEvents(row.site_uid);
+});
+// By uid: a refresh replaces every row, and renews this tab itself.
+watch([() => selectedRow.value?.site_uid, activeTab], ([uid, tab]) => {
+  if (uid && tab === 'klhk') loadKlhk(uid);
 });
 
 // Focus the panel's heading when a logger opens (keyboard and screen readers).
