@@ -102,7 +102,7 @@ function zoneOffsetMs(timeZone, at) {
   }
 }
 
-function dayLabel(date) {
+export function dayLabel(date) {
   const [, month, day] = date.split('-').map(Number);
   return `${day} ${MONTHS[month - 1]}`;
 }
@@ -320,6 +320,7 @@ export function panelTabs(row) {
   return [
     { key: 'ringkasan', label: 'Ringkasan' },
     { key: 'riwayat', label: 'Riwayat' },
+    { key: 'klhk', label: 'KLHK' },
     ...(row?.device ? [{ key: 'perangkat', label: 'Perangkat' }] : []),
     ...(row?.tech ? [{ key: 'log', label: 'Log' }] : []),
   ];

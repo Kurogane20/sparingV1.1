@@ -160,10 +160,10 @@ test('rows group by state in a fixed order; unknown states count as attention', 
 });
 
 test('the panel offers only the tabs a role may see, and each step once', () => {
-  assert.deepEqual(panelTabs({}).map((t) => t.key), ['ringkasan', 'riwayat']);
-  assert.deepEqual(panelTabs({ device: {} }).map((t) => t.key), ['ringkasan', 'riwayat', 'perangkat']);
+  assert.deepEqual(panelTabs({}).map((t) => t.key), ['ringkasan', 'riwayat', 'klhk']);
+  assert.deepEqual(panelTabs({ device: {} }).map((t) => t.key), ['ringkasan', 'riwayat', 'klhk', 'perangkat']);
   assert.deepEqual(panelTabs({ device: {}, tech: {} }).map((t) => [t.key, t.label]),
-    [['ringkasan', 'Ringkasan'], ['riwayat', 'Riwayat'], ['perangkat', 'Perangkat'], ['log', 'Log']]);
+    [['ringkasan', 'Ringkasan'], ['riwayat', 'Riwayat'], ['klhk', 'KLHK'], ['perangkat', 'Perangkat'], ['log', 'Log']]);
   assert.deepEqual(uniqueSteps([{ action: 'A' }, { action: 'B' }, { action: 'A' }, {}]), ['A', 'B']);
   assert.deepEqual(uniqueSteps(undefined), []);
   assert.equal(rowDomId('PKN 2/LOG'), 'logger-row-PKN_2_LOG');

@@ -190,12 +190,12 @@ const tabLabels = (html) => [...html.matchAll(/role="tab"[^>]*>([^<]+)</g)].map(
 test('the panel shows only the tabs a role may see, one at a time', async () => {
   const LoggerPanel = await load('LoggerPanel');
   const viewer = await render(LoggerPanel, { row: VIEWER_DOWN, tab: 'log', incidents: HISTORY, now: NOW2 });
-  assert.deepEqual(tabLabels(viewer), ['Ringkasan', 'Riwayat']);
+  assert.deepEqual(tabLabels(viewer), ['Ringkasan', 'Riwayat', 'KLHK']);
   assert.match(viewer, /aria-selected="true"[^>]*>Ringkasan</);         // "log" is not this role's: Ringkasan
   assert.doesNotMatch(text(viewer), /Langkah/);
 
   const admin = await render(LoggerPanel, { row: ADMIN_DOWN, tab: 'riwayat', incidents: HISTORY, now: NOW2 });
-  assert.deepEqual(tabLabels(admin), ['Ringkasan', 'Riwayat', 'Perangkat', 'Log']);
+  assert.deepEqual(tabLabels(admin), ['Ringkasan', 'Riwayat', 'KLHK', 'Perangkat', 'Log']);
   const content = text(admin);
   assert.match(content, /WMP04 Mati · 4 hari 7 jam/);
   assert.match(content, /Tampilkan semua \(5\)/);
