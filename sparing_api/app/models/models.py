@@ -311,6 +311,8 @@ class LoggerStatus(Base):
     internet_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     last_send_ok_mm: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     last_send_ok_klhk: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Does this logger send to KLHK? None: its program does not report it yet.
+    klhk_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     buffer_depth: Mapped[int | None] = mapped_column(Integer, nullable=True)
     daily_sent: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cpu_temp: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -346,6 +348,28 @@ class LoggerEvent(Base):
         UniqueConstraint("site_id", "event_uid", name="uq_logger_event_site_uid"),
         Index("ix_logger_events_site_ts", "site_id", "ts"),   # per-site time windows (diagnosis)
     )
+
+
+class KlhkDelivery(Base):
+    """One package (about 30 readings, one hour) a logger sent to KLHK, known by
+    its first reading; the logger reports the outcome (see klhk_history.py).
+    `state`: waiting, sent, rejected or dropped. `parts`: the stretches that hold
+    readings, only when the logger was off in between."""
+    __tablename__ = "klhk_deliveries"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"))
+    data_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    data_to: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    parts: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    readings: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(16))
+    tried_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    info: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # The unique key is also the index for a site's window of days.
+    __table_args__ = (UniqueConstraint("site_id", "data_from", name="uq_klhk_delivery_site_from"),)
 
 
 class DeviceRejection(Base):

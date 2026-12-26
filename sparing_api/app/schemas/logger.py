@@ -23,6 +23,7 @@ class LoggerStatusOut(BaseModel):
     internet_ok: bool | None = None
     last_send_ok_mm: bool | None = None
     last_send_ok_klhk: bool | None = None
+    klhk_enabled: bool | None = None
     buffer_depth: int | None = None
     daily_sent: int | None = None
     cpu_temp: float | None = None

@@ -70,7 +70,7 @@ READS = [
     "/devices/{device}", "/devices/maintenance?site_uid={uid}",
     "/alert-rules?site_uid={uid}", "/alerts/{alert}",
     "/analytics/timeseries?site_uid={uid}&preset=1h", "/analytics/gaps?site_uid={uid}",
-    "/analytics/volume?site_uid={uid}", "/analytics/statistics?site_uid={uid}",
+    "/logger/klhk?site_uid={uid}", "/analytics/volume?site_uid={uid}", "/analytics/statistics?site_uid={uid}",
     "/analytics/availability?site_uid={uid}", "/analytics/transmission?site_uid={uid}",
     "/analytics/period?site_uid={uid}&date_from=2026-12-01T00:00:00Z&date_to=2026-12-02T00:00:00Z",
     "/reports/generate?site_uid={uid}&period_from=2026-12-01&period_to=2026-12-02",

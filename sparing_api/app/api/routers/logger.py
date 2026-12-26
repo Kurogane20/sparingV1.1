@@ -21,7 +21,7 @@ router = APIRouter()
 _STATUS_FIELDS = (
     "logger_version", "uptime_s", "op_status", "ph_ok", "tss_ok", "debit_ok",
     "cod_ok", "nh3n_ok", "consec_fail", "internet_ok", "last_send_ok_mm",
-    "last_send_ok_klhk", "buffer_depth", "daily_sent", "cpu_temp", "cpu_pct",
+    "last_send_ok_klhk", "klhk_enabled", "buffer_depth", "daily_sent", "cpu_temp", "cpu_pct",
     "mem_pct", "disk_pct",
 )
 _SENSOR_OK_FIELDS = ("ph_ok", "tss_ok", "debit_ok", "cod_ok", "nh3n_ok")
@@ -100,6 +100,7 @@ async def ingest_events(request: Request, db: AsyncSession = Depends(get_db)):
     "optimise" the lookup to event_uid alone.
     """
     from app.models.models import LoggerEvent
+    from app.utils import klhk_history
 
     body = await request.json()
     site, payload = await verify_device_token(body.get("token") or "", db, source="events")
@@ -122,6 +123,7 @@ async def ingest_events(request: Request, db: AsyncSession = Depends(get_db)):
 
     accepted = 0
     duplicates = 0
+    packages = []
     for e in events:
         uid = e.get("event_uid")
         etype = e.get("type")
@@ -129,6 +131,14 @@ async def ingest_events(request: Request, db: AsyncSession = Depends(get_db)):
             continue
         if uid in seen:
             duplicates += 1
+            continue
+        # A KLHK package has its own history, hourly and per package; one that
+        # cannot be read is kept below like any other unknown event.
+        package = klhk_history.parse(e) if etype == klhk_history.EVENT_TYPE else None
+        if package:
+            packages.append(package)
+            seen.add(uid)
+            accepted += 1
             continue
         try:
             ts = datetime.fromtimestamp(int(e.get("ts") or 0), tz=timezone.utc)
@@ -145,6 +155,7 @@ async def ingest_events(request: Request, db: AsyncSession = Depends(get_db)):
         ))
         seen.add(uid)   # also guards duplicates inside the same batch
         accepted += 1
+    await klhk_history.store(db, site.id, packages)
     await db.commit()
     return {"ok": True, "accepted": accepted, "duplicates": duplicates}
 
@@ -281,6 +292,36 @@ async def list_logger_incidents(
             item["evidence"] = inc.evidence
         out.append(item)
     return out
+
+
+@router.get("/klhk")
+async def list_klhk_deliveries(
+    site_uid: str = Query(...),
+    days: int = Query(default=30, ge=1, le=92),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    scope: SiteScope = Depends(get_site_scope),
+):
+    """The packages with readings of the last `days` days, newest first.
+
+    `enabled`: whether the logger sends to KLHK; None: its program does not say.
+    `since`: the first package ever told, so older days are unknown, not missed."""
+    from app.models.models import KlhkDelivery
+    from app.utils.klhk_history import delivery_out
+    from app.utils.logger_diagnosis import iso, utc
+
+    site = (await db.execute(select(Site).where(Site.uid == site_uid, scope.only(Site.id)))).scalars().first()
+    if site is None:
+        raise HTTPException(404, "Site not found")
+    of_site = KlhkDelivery.site_id == site.id
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = (await db.execute(select(KlhkDelivery).where(of_site, KlhkDelivery.data_to >= since)
+                             .order_by(KlhkDelivery.data_from.desc()))).scalars().all()
+    return {
+        "enabled": await db.scalar(select(LoggerStatus.klhk_enabled).where(LoggerStatus.site_id == site.id)),
+        "since": iso(utc(await db.scalar(select(func.min(KlhkDelivery.data_from)).where(of_site)))),
+        "items": [delivery_out(row, with_info=user._role == "admin") for row in rows],
+    }
 
 
 @router.get("/rejections")
